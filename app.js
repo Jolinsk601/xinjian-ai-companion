@@ -1,0 +1,190 @@
+// 路由、交互与启动
+const $ = s => document.querySelector(s);
+
+const App = {
+  route() {
+    const hash = location.hash.replace(/^#\/?/, "");
+    const [path, qs] = hash.split("?");
+    const parts = path.split("/").filter(Boolean);
+    const query = Object.fromEntries(new URLSearchParams(qs || ""));
+    const name = parts[0] || "home";
+    const view = $("#view");
+
+    if (!Store.state.ageOk) { view.innerHTML = Views.ageGate(); this.chrome("none"); return; }
+    const fn = Views[name] || Views.home;
+    view.innerHTML = fn.call(Views, parts.slice(1), query);
+    this.chrome(name);
+    window.scrollTo(0, 0);
+    if (name === "chat") this.scrollChat();
+  },
+
+  chrome(name) {
+    $("#coinBadge").textContent = "🪙 " + Store.state.coins;
+    document.querySelectorAll(".tabbar a").forEach(a => {
+      a.classList.toggle("active", a.dataset.tab === name || (name === "home" && a.dataset.tab === "home"));
+    });
+    document.querySelector(".tabbar").style.display = (name === "none" || name === "chat") ? "none" : "flex";
+  },
+
+  scrollChat() { const m = $("#msgs"); if (m) m.scrollTop = m.scrollHeight; },
+
+  toast(text) {
+    const t = $("#toast"); t.textContent = text; t.classList.remove("hidden");
+    clearTimeout(this._t); this._t = setTimeout(() => t.classList.add("hidden"), 2200);
+  },
+
+  modal(html) { const m = $("#modal"); m.innerHTML = `<div class="box">${html}</div>`; m.classList.remove("hidden"); },
+  closeModal() { $("#modal").classList.add("hidden"); },
+
+  // ---------- 聊天 ----------
+  async send(charId, text) {
+    const c = Store.character(charId);
+    if (!text.trim() || this._busy) return;
+    if (Store.quotaLeft() <= 0) { this.toast("今日免费条数已用完"); return; }
+    this._busy = true;
+    Store.addMessage(charId, "user", text);
+
+    if (AI.isCrisis(text)) {
+      Store.addMessage(charId, "help", Views.helpHtml());
+      Store.track("message", { charId, source: "crisis" });
+      Store.track("crisis_shown", { charId });
+      this._busy = false; this.route(); return;
+    }
+
+    const mem = AI.extractMemory(text);
+    if (mem && Store.addMemory(charId, mem)) Store.addMessage(charId, "system", "📝 " + c.name + " 记住了：" + mem);
+
+    this.route();
+    const box = $("#msgs");
+    box.insertAdjacentHTML("beforeend", `<div class="typing" id="typing">${c.name} 正在输入……</div>`);
+    this.scrollChat();
+
+    const r = await AI.reply(c, Store.chat(charId), text);
+    Store.addMessage(charId, "char", r.text);
+    if (r.error) Store.addMessage(charId, "system", "DeepSeek 请求失败，已使用演示回复。原因：" + r.error + (/fetch/i.test(r.error) ? "（可能是网络不通，或浏览器拦截了跨域请求，见 README）" : ""));
+    Store.track("message", { charId, source: r.source, tokens: r.usage ? r.usage.total_tokens : 0 });
+    this._busy = false;
+    if (location.hash.startsWith("#/chat/" + charId)) { this.route(); const i = $("#chatInput"); if (i) i.focus(); }
+  },
+
+  // ---------- 章节 ----------
+  openChapter(id) {
+    const ch = Store.chapter(id);
+    if (Store.isUnlocked(ch)) { location.hash = "#/chapter/" + id; return; }
+    const enough = Store.state.coins >= ch.price;
+    this.modal(`
+      <h3>解锁第 ${ch.no} 章 ·《${esc(ch.title)}》</h3>
+      <p class="soft">需要 🪙 ${ch.price}，当前余额 🪙 ${Store.state.coins}。其中 ${Math.round(SEED.pricing.split.chapter * 100)}% 归创作者。</p>
+      <div class="row" style="margin-top:16px">
+        <button class="btn ghost" data-act="close">再想想</button>
+        ${enough ? `<button class="btn" data-act="confirm-unlock" data-id="${id}">确认解锁</button>`
+                 : `<a class="btn" href="#/wallet" data-act="close">金币不足，去充值</a>`}
+      </div>`);
+  },
+
+  // ---------- 连续使用提醒 ----------
+  checkReminder() {
+    const s = Store.state;
+    if (!s.ageOk || s.session.reminded) return;
+    const mins = (Date.now() - s.session.start) / 60000;
+    if (mins >= s.settings.remindMinutes) {
+      s.session.reminded = true;
+      Store.track("time_reminder", { minutes: Math.round(mins) });
+      this.modal(`
+        <h3>休息一下吧</h3>
+        <p class="soft">你已经连续使用 ${Math.round(mins)} 分钟了。起来走走、喝点水，或者和身边的朋友聊聊天。</p>
+        <p class="muted">角色由 AI 扮演，它们会一直在这里。</p>
+        <div class="row" style="margin-top:16px"><button class="btn" data-act="close">好的</button></div>`);
+    }
+  },
+
+  // ---------- 事件委托 ----------
+  bind() {
+    document.addEventListener("click", e => {
+      const el = e.target.closest("[data-act]");
+      if (!el || el.tagName === "FORM") return;
+      const act = el.dataset.act, id = el.dataset.id;
+      switch (act) {
+        case "age-yes": Store.state.ageOk = true; Store.track("age_confirm"); this.route(); break;
+        case "open-chapter": this.openChapter(id); break;
+        case "confirm-unlock": {
+          if (Store.unlock(Store.chapter(id))) { this.closeModal(); this.toast("解锁成功"); location.hash = "#/chapter/" + id; }
+          break;
+        }
+        case "finish-chapter": {
+          const ch = Store.chapter(id); Store.completeChapter(ch);
+          Store.addMessage(ch.charId, "system", "—— 进入第 " + ch.no + " 章《" + ch.title + "》——");
+          location.hash = "#/chat/" + ch.charId; break;
+        }
+        case "support": {
+          const cr = Store.creator(id);
+          if (Store.state.coins < SEED.pricing.support.coins) { this.toast("金币不足"); location.hash = "#/wallet"; break; }
+          this.modal(`<h3>月度应援 ${esc(cr.name)}</h3>
+            <p class="soft">花费 🪙 ${SEED.pricing.support.coins}，有效期 30 天，${Math.round(SEED.pricing.split.support * 100)}% 归创作者。</p>
+            <div class="row" style="margin-top:16px"><button class="btn ghost" data-act="close">再想想</button>
+            <button class="btn" data-act="confirm-support" data-id="${id}">确认应援</button></div>`);
+          break;
+        }
+        case "confirm-support": if (Store.support(id)) { this.closeModal(); this.toast("应援成功，谢谢你支持创作者！"); this.route(); } break;
+        case "recharge": { const p = SEED.pricing.packs[+el.dataset.i]; Store.recharge(p); this.toast("充值成功（模拟）+" + p.coins); this.route(); break; }
+        case "subscribe": Store.subscribe(); this.toast("会员已开通（模拟）"); this.route(); break;
+        case "unsub": Store.cancelSubscription(); this.toast("已取消自动续费"); this.route(); break;
+        case "del-mem": Store.deleteMemory(el.dataset.char, id); this.route(); break;
+        case "export-chat": {
+          const c = Store.character(id);
+          const text = Store.chat(id).filter(m => m.role !== "help").map(m => `[${new Date(m.ts).toLocaleString("zh-CN")}] ${m.role === "user" ? "我" : m.role === "char" ? c.name : "系统"}：${m.text}`).join("\n");
+          const a = document.createElement("a");
+          a.href = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
+          a.download = "与" + c.name + "的聊天记录.txt"; a.click(); break;
+        }
+        case "reset": if (confirm("确定清空所有本地数据吗？此操作不能撤销。")) { Store.reset(); location.hash = "#/"; this.route(); } break;
+        case "close": this.closeModal(); break;
+      }
+    });
+
+    document.addEventListener("change", e => {
+      if (e.target.dataset.act === "switch-creator") location.hash = "#/studio?creator=" + e.target.value;
+    });
+
+    document.addEventListener("submit", e => {
+      const f = e.target; const act = f.dataset.act; if (!act) return;
+      e.preventDefault();
+      const d = Object.fromEntries(new FormData(f));
+      if (act === "send") { const i = $("#chatInput"); const v = i.value; i.value = ""; this.send(f.dataset.id, v); }
+      if (act === "add-mem") { if (d.text.trim()) Store.addMemory(f.dataset.id, d.text.trim()); this.route(); }
+      if (act === "save-settings") {
+        Object.assign(Store.state.settings, { mode: d.mode, apiKey: d.apiKey.trim(), model: d.model.trim() || "deepseek-chat", baseUrl: d.baseUrl.trim() || "https://api.deepseek.com", costPerMsg: +d.costPerMsg || 0, remindMinutes: Math.max(1, +d.remindMinutes || 120) });
+        if (d.mode === "real" && !d.apiKey.trim()) this.toast("未填写 API Key，将继续使用演示回复");
+        else this.toast("已保存");
+        Store.save();
+      }
+      if (act === "new-char") {
+        const palette = [["#8A4FFF", "#C3A6FF"], ["#D9467A", "#F29BB8"], ["#2B6CB0", "#7FB3E6"], ["#B7791F", "#E9C46A"]];
+        const c = { id: "u" + Date.now(), name: d.name.trim(), creatorId: f.dataset.creator, tagline: d.tagline.trim(),
+          tags: d.tags.split(/[,，]/).map(s => s.trim()).filter(Boolean), persona: d.persona.trim(), greeting: d.greeting.trim(),
+          color: palette[Math.floor(Math.random() * palette.length)], demo: [], fallback: ["嗯，我在听。", "然后呢？", "原来是这样。"] };
+        if (!c.tags.length) c.tags = ["原创"];
+        Store.addCharacter(c);
+        Store.addChapter({ id: c.id + "-1", charId: c.id, no: 1, title: "初次见面", price: 0, summary: "用户第一次见到" + c.name + "。", scenes: [{ who: "char", text: c.greeting }] });
+        this.toast("角色已发布"); location.hash = "#/character/" + c.id;
+      }
+      if (act === "new-chapter") {
+        const c = Store.character(d.charId);
+        const scenes = d.body.split("\n").map(s => s.trim()).filter(Boolean).map(s => {
+          const m = s.match(/^角色[:：](.*)$/); return m ? { who: "char", text: m[1].trim() } : { who: "narration", text: s };
+        });
+        const no = Store.chapters(c.id).length + 1;
+        Store.addChapter({ id: c.id + "-" + Date.now(), charId: c.id, no, title: d.title.trim(), price: Math.max(0, +d.price || 0), summary: d.summary.trim(), scenes });
+        this.toast("第 " + no + " 章已发布"); location.hash = "#/character/" + c.id;
+      }
+    });
+
+    $("#modal").addEventListener("click", e => { if (e.target.id === "modal") this.closeModal(); });
+    window.addEventListener("hashchange", () => this.route());
+    setInterval(() => this.checkReminder(), 30000);
+  },
+
+  start() { Store.load(); this.bind(); this.route(); }
+};
+
+App.start();

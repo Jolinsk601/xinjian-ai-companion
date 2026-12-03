@@ -1,0 +1,153 @@
+// 本地数据：全部存在浏览器 localStorage，不上传任何服务器。
+const STORE_KEY = "xinjian_mvp_v1";
+
+const Store = {
+  state: null,
+
+  defaults() {
+    return {
+      ageOk: false,
+      coins: 100, // 新用户赠送
+      sub: { active: false, until: 0 },
+      unlocked: {},          // chapterId: true
+      completed: {},         // chapterId: true
+      supports: {},          // creatorId: until timestamp
+      chats: {},             // charId: [{role, text, ts}]
+      memories: {},          // charId: [{id, text, ts}]
+      currentChapter: {},    // charId: chapterId
+      customCharacters: [],  // 创作者后台新建的角色
+      customChapters: [],
+      events: [],            // {type, ts, ...}
+      settings: { mode: "demo", apiKey: "", model: "deepseek-chat", baseUrl: "https://api.deepseek.com", costPerMsg: 0.001, remindMinutes: 120 },
+      session: { start: Date.now() }
+    };
+  },
+
+  load() {
+    try {
+      const raw = localStorage.getItem(STORE_KEY);
+      this.state = raw ? Object.assign(this.defaults(), JSON.parse(raw)) : this.defaults();
+      this.state.settings = Object.assign(this.defaults().settings, this.state.settings || {});
+    } catch (e) {
+      this.state = this.defaults();
+    }
+    this.state.session = { start: Date.now(), reminded: false };
+    this.save();
+    this.track("visit");
+  },
+
+  save() {
+    try { localStorage.setItem(STORE_KEY, JSON.stringify(this.state)); } catch (e) { /* 存储满或被禁用时忽略 */ }
+  },
+
+  reset() { localStorage.removeItem(STORE_KEY); this.load(); },
+
+  track(type, data = {}) {
+    this.state.events.push(Object.assign({ type, ts: Date.now() }, data));
+    if (this.state.events.length > 5000) this.state.events.shift();
+    this.save();
+  },
+
+  // ---- 内容 ----
+  creators() { return SEED.creators; },
+  creator(id) { return SEED.creators.find(c => c.id === id); },
+  characters() { return SEED.characters.concat(this.state.customCharacters); },
+  character(id) { return this.characters().find(c => c.id === id); },
+  chapters(charId) {
+    return SEED.chapters.concat(this.state.customChapters).filter(c => c.charId === charId).sort((a, b) => a.no - b.no);
+  },
+  chapter(id) { return SEED.chapters.concat(this.state.customChapters).find(c => c.id === id); },
+
+  // ---- 会员与钱包 ----
+  isMember() { return this.state.sub.active && this.state.sub.until > Date.now(); },
+  isSupporting(creatorId) { return (this.state.supports[creatorId] || 0) > Date.now(); },
+
+  recharge(pack) {
+    this.state.coins += pack.coins;
+    this.track("recharge", { coins: pack.coins, rmb: pack.rmb });
+  },
+
+  subscribe() {
+    const month = 30 * 24 * 3600 * 1000;
+    this.state.sub = { active: true, until: Math.max(Date.now(), this.state.sub.until) + month };
+    this.state.coins += 100;
+    this.track("subscribe", { rmb: SEED.pricing.subscription.rmb });
+  },
+
+  cancelSubscription() { this.state.sub.active = false; this.save(); },
+
+  spend(coins) {
+    if (this.state.coins < coins) return false;
+    this.state.coins -= coins; this.save(); return true;
+  },
+
+  isUnlocked(ch) { return ch.price === 0 || !!this.state.unlocked[ch.id]; },
+
+  unlock(ch) {
+    if (this.isUnlocked(ch)) return true;
+    if (!this.spend(ch.price)) return false;
+    this.state.unlocked[ch.id] = true;
+    const c = this.character(ch.charId);
+    this.track("unlock", { chapterId: ch.id, charId: ch.charId, creatorId: c.creatorId, coins: ch.price });
+    return true;
+  },
+
+  support(creatorId) {
+    const price = SEED.pricing.support.coins;
+    if (!this.spend(price)) return false;
+    const month = 30 * 24 * 3600 * 1000;
+    this.state.supports[creatorId] = Math.max(Date.now(), this.state.supports[creatorId] || 0) + month;
+    this.track("support", { creatorId, coins: price });
+    return true;
+  },
+
+  completeChapter(ch) {
+    if (!this.state.completed[ch.id]) {
+      this.state.completed[ch.id] = true;
+      this.track("chapter_complete", { chapterId: ch.id, charId: ch.charId });
+    }
+    this.state.currentChapter[ch.charId] = ch.id;
+    this.save();
+  },
+
+  // ---- 聊天额度 ----
+  todayKey(ts = Date.now()) { const d = new Date(ts); return d.getFullYear() + "-" + (d.getMonth() + 1) + "-" + d.getDate(); },
+  messagesToday() {
+    const k = this.todayKey();
+    return this.state.events.filter(e => e.type === "message" && this.todayKey(e.ts) === k).length;
+  },
+  quotaLeft() {
+    if (this.isMember()) return Infinity;
+    return Math.max(0, SEED.pricing.freeDailyMessages - this.messagesToday());
+  },
+
+  // ---- 聊天与记忆 ----
+  chat(charId) { return this.state.chats[charId] || (this.state.chats[charId] = []); },
+  addMessage(charId, role, text) { this.chat(charId).push({ role, text, ts: Date.now() }); this.save(); },
+  memories(charId) { return this.state.memories[charId] || (this.state.memories[charId] = []); },
+  memorySlots() { return this.isMember() ? SEED.pricing.memberMemorySlots : SEED.pricing.freeMemorySlots; },
+  addMemory(charId, text) {
+    const list = this.memories(charId);
+    if (list.some(m => m.text === text)) return false;
+    list.push({ id: "m" + Date.now() + Math.random().toString(36).slice(2, 6), text, ts: Date.now() });
+    while (list.length > this.memorySlots()) list.shift(); // 超出容量时遗忘最早的
+    this.save(); return true;
+  },
+  deleteMemory(charId, id) { this.state.memories[charId] = this.memories(charId).filter(m => m.id !== id); this.save(); },
+
+  // ---- 创作者 ----
+  creatorEarnings(creatorId) {
+    const sp = SEED.pricing.split;
+    let chapterCoins = 0, supportCoins = 0, unlocks = 0, supporters = 0;
+    this.state.events.forEach(e => {
+      if (e.creatorId !== creatorId) return;
+      if (e.type === "unlock") { chapterCoins += e.coins; unlocks++; }
+      if (e.type === "support") { supportCoins += e.coins; supporters++; }
+    });
+    const share = chapterCoins * sp.chapter + supportCoins * sp.support;
+    return { chapterCoins, supportCoins, unlocks, supporters, share, rmb: share / 10 }; // 10 金币 = 1 元
+  },
+
+  addCharacter(c) { this.state.customCharacters.push(c); this.track("creator_publish_character", { charId: c.id }); },
+  addChapter(ch) { this.state.customChapters.push(ch); this.track("creator_publish_chapter", { chapterId: ch.id }); }
+};

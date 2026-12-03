@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>心笺 · AI 角色剧场（MVP）</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="app">
+  <header class="topbar">
+    <a class="brand" href="#/">心笺<span>AI 角色剧场</span></a>
+    <a class="coins" href="#/wallet" id="coinBadge">🪙 0</a>
+  </header>
+  <main id="view"></main>
+  <nav class="tabbar">
+    <a href="#/" data-tab="home">广场</a>
+    <a href="#/wallet" data-tab="wallet">钱包</a>
+    <a href="#/studio" data-tab="studio">创作者</a>
+    <a href="#/dashboard" data-tab="dashboard">数据</a>
+    <a href="#/settings" data-tab="settings">设置</a>
+  </nav>
+</div>
+<div id="modal" class="modal hidden"></div>
+<div id="toast" class="toast hidden"></div>
+
+<script src="data.js"></script>
+<script src="store.js"></script>
+<script src="ai.js"></script>
+<script src="views.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
