@@ -8,7 +8,7 @@ const Store = {
     return {
       ageOk: false,
       coins: 100, // 新用户赠送
-      sub: { active: false, until: 0 },
+      sub: { active: false, until: 0, autoRenew: false },
       unlocked: {},          // chapterId: true
       completed: {},         // chapterId: true
       supports: {},          // creatorId: until timestamp
@@ -27,6 +27,7 @@ const Store = {
     try {
       const raw = localStorage.getItem(STORE_KEY);
       this.state = raw ? Object.assign(this.defaults(), JSON.parse(raw)) : this.defaults();
+      this.state.sub = Object.assign(this.defaults().sub, this.state.sub || {});
       this.state.settings = Object.assign(this.defaults().settings, this.state.settings || {});
     } catch (e) {
       this.state = this.defaults();
@@ -69,12 +70,15 @@ const Store = {
 
   subscribe() {
     const month = 30 * 24 * 3600 * 1000;
-    this.state.sub = { active: true, until: Math.max(Date.now(), this.state.sub.until) + month };
+    this.state.sub = { active: true, until: Math.max(Date.now(), this.state.sub.until) + month, autoRenew: true };
     this.state.coins += 100;
     this.track("subscribe", { rmb: SEED.pricing.subscription.rmb });
   },
 
-  cancelSubscription() { this.state.sub.active = false; this.save(); },
+  cancelSubscription() {
+    this.state.sub.autoRenew = false;
+    this.save();
+  },
 
   spend(coins) {
     if (this.state.coins < coins) return false;

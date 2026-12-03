@@ -110,7 +110,7 @@ const Views = {
     const c = Store.character(id);
     if (!c) return `<p>角色不存在。</p>`;
     const msgs = Store.chat(id);
-    if (!msgs.length) Store.addMessage(id, "char", c.greeting);
+    if (!msgs.some(m => m.role === "char")) Store.addMessage(id, "char", c.greeting);
     const chId = Store.state.currentChapter[id];
     const ch = chId ? Store.chapter(chId) : null;
     const left = Store.quotaLeft();
@@ -186,7 +186,9 @@ const Views = {
         <div class="row between"><b>¥${p.subscription.rmb} / 月</b>${Store.isMember() ? `<span class="done">已开通 · 至 ${fmtDate(st.sub.until)}</span>` : ""}</div>
         <ul class="soft" style="padding-left:20px;margin:8px 0">${p.subscription.perks.map(x => `<li>${esc(x)}</li>`).join("")}</ul>
         ${Store.isMember()
-          ? `<button class="btn ghost block" data-act="unsub">取消自动续费</button>`
+          ? st.sub.autoRenew !== false
+            ? `<button class="btn ghost block" data-act="unsub">取消自动续费</button>`
+            : `<div class="pill-note">已取消自动续费，当期权益保留至 ${fmtDate(st.sub.until)}</div>`
           : `<button class="btn block" data-act="subscribe">开通会员（模拟）</button>`}
         <p class="muted" style="margin-top:8px">随时可取消，取消后当期权益保留到到期日。</p>
       </div>`;
