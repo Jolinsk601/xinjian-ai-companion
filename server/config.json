@@ -1,0 +1,11 @@
+{
+  "port": 4173,
+  "minReadSeconds": 45,
+  "minValidTurns": 3,
+  "freeDailyMessages": 30,
+  "dailyRequestLimit": 40,
+  "model": "deepseek-chat",
+  "maxOutputTokens": 300,
+  "historyTurns": 8,
+  "memoryLimit": 60
+}
