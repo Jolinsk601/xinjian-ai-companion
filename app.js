@@ -15,7 +15,14 @@ const App = {
     view.innerHTML = fn.call(Views, parts.slice(1), query);
     this.chrome(name);
     window.scrollTo(0, 0);
-    if (name === "chat") this.scrollChat();
+    if (name === "chat") {
+      this.scrollChat();
+      this.maybePromptDemo(parts[1]);
+    }
+    if (name === "settings" && query.focus === "ai") {
+      const section = $("#ai-settings");
+      if (section) section.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
   },
 
   chrome(name) {
@@ -36,11 +43,31 @@ const App = {
   modal(html) { const m = $("#modal"); m.innerHTML = `<div class="box">${html}</div>`; m.classList.remove("hidden"); },
   closeModal() { $("#modal").classList.add("hidden"); },
 
+  maybePromptDemo(charId) {
+    if (AI.hasConnection() || this._demoPrompted === charId) return;
+    const c = Store.character(charId);
+    if (!c) return;
+    this._demoPrompted = charId;
+    if (Store.demoRemaining(charId) <= 0) {
+      this.modal(`<h3>本角色的演示体验已结束</h3>
+        <p class="soft">你已经完成了 5 轮本地演示对话。添加自己的 API Key 后，即可继续使用真实 AI 与 ${esc(c.name)} 对话。</p>
+        <div class="row" style="margin-top:16px"><a class="btn" href="#/settings?focus=ai" data-act="close">添加我的 API Key</a>
+        <a class="btn ghost" href="#/character/${c.id}" data-act="close">返回角色主页</a></div>`);
+      return;
+    }
+    this.modal(`<h3>当前为演示体验</h3>
+      <p class="soft">当前尚未配置模型 API Key。你可以先与「${esc(c.name)}」进行 5 轮本地演示对话。演示回复来自预设内容，不会调用真实 AI，也不会产生模型费用。</p>
+      <div class="pill-note">如需体验完整的角色对话，请添加你自己的 API Key；如果不清楚如何配置，可以联系管理员获取帮助。</div>
+      <div class="row wrap" style="margin-top:16px"><button class="btn" data-act="start-demo">先体验 5 轮</button>
+      <a class="btn ghost" href="#/settings?focus=ai" data-act="close">添加我的 API Key</a>
+      <a class="muted" href="#/character/${c.id}" data-act="close">暂不体验</a></div>`);
+  },
+
   // ---------- 聊天 ----------
   async send(charId, text) {
     const c = Store.character(charId);
     if (!text.trim() || this._busy) return;
-    if (Store.quotaLeft() <= 0) { this.toast("今日免费条数已用完"); return; }
+    if (!AI.hasConnection() && Store.demoRemaining(charId) <= 0) { this.toast("本角色的 5 轮演示体验已结束"); return; }
     this._busy = true;
     Store.addMessage(charId, "user", text);
 
@@ -59,10 +86,14 @@ const App = {
     box.insertAdjacentHTML("beforeend", `<div class="typing" id="typing">${c.name} 正在输入……</div>`);
     this.scrollChat();
 
-    const r = await AI.reply(c, Store.chat(charId), text);
-    Store.addMessage(charId, "char", r.text);
-    if (r.error) Store.addMessage(charId, "system", "DeepSeek 请求失败，已使用演示回复。原因：" + r.error + (/fetch/i.test(r.error) ? "（可能是网络不通，或浏览器拦截了跨域请求，见 README）" : ""));
-    Store.track("message", { charId, source: r.source, tokens: r.usage ? r.usage.total_tokens : 0 });
+    try {
+      const r = await AI.reply(c, Store.chat(charId), text);
+      Store.addMessage(charId, "char", r.text);
+      Store.track("message", { charId, source: r.source, model: r.model || "demo", tokens: r.usage ? r.usage.total_tokens : 0 });
+    } catch (error) {
+      Store.addMessage(charId, "system", "真实 AI 请求失败：" + error.message);
+      Store.track("message_error", { charId, reason: error.message });
+    }
     this._busy = false;
     if (location.hash.startsWith("#/chat/" + charId)) { this.route(); const i = $("#chatInput"); if (i) i.focus(); }
   },
@@ -138,12 +169,19 @@ const App = {
           a.download = "与" + c.name + "的聊天记录.txt"; a.click(); break;
         }
         case "reset": if (confirm("确定清空所有本地数据吗？此操作不能撤销。")) { Store.reset(); location.hash = "#/"; this.route(); } break;
+        case "start-demo": this.closeModal(); { const input = $("#chatInput"); if (input) input.focus(); } break;
+        case "clear-ai": AI.clearConnection(); this.toast("当前 API Key 已清除"); this.route(); break;
         case "close": this.closeModal(); break;
       }
     });
 
     document.addEventListener("change", e => {
       if (e.target.dataset.act === "switch-creator") location.hash = "#/studio?creator=" + e.target.value;
+      if (e.target.dataset.act === "provider-select") {
+        const provider = AI.provider(e.target.value);
+        const form = e.target.closest("form");
+        if (form && provider.models[0]) form.elements.model.value = provider.models[0];
+      }
     });
 
     document.addEventListener("submit", e => {
@@ -152,11 +190,26 @@ const App = {
       const d = Object.fromEntries(new FormData(f));
       if (act === "send") { const i = $("#chatInput"); const v = i.value; i.value = ""; this.send(f.dataset.id, v); }
       if (act === "add-mem") { if (d.text.trim()) Store.addMemory(f.dataset.id, d.text.trim()); this.route(); }
-      if (act === "save-settings") {
-        Object.assign(Store.state.settings, { mode: d.mode, apiKey: d.apiKey.trim(), model: d.model.trim() || "deepseek-chat", baseUrl: d.baseUrl.trim() || "https://api.deepseek.com", costPerMsg: +d.costPerMsg || 0, remindMinutes: Math.max(1, +d.remindMinutes || 120) });
-        if (d.mode === "real" && !d.apiKey.trim()) this.toast("未填写 API Key，将继续使用演示回复");
-        else this.toast("已保存");
+      if (act === "save-ai-settings") {
+        const current = AI.connection();
+        const connection = { provider: d.provider, model: d.model.trim(), apiKey: d.apiKey.trim() || (current && current.apiKey) || "" };
+        const button = f.querySelector("button[type=submit]");
+        button.disabled = true; button.textContent = "正在测试连接…";
+        AI.testConnection(connection).then(() => {
+          AI.saveConnection(connection);
+          Store.state.settings.mode = "real";
+          Store.save();
+          this.toast("连接成功，已保存到当前会话");
+          this.route();
+        }).catch(error => {
+          this.toast(error.message);
+          button.disabled = false; button.textContent = "测试连接并保存";
+        });
+      }
+      if (act === "save-preferences") {
+        Object.assign(Store.state.settings, { costPerMsg: +d.costPerMsg || 0, remindMinutes: Math.max(1, +d.remindMinutes || 120) });
         Store.save();
+        this.toast("偏好已保存");
       }
       if (act === "new-char") {
         const palette = [["#8A4FFF", "#C3A6FF"], ["#D9467A", "#F29BB8"], ["#2B6CB0", "#7FB3E6"], ["#B7791F", "#E9C46A"]];

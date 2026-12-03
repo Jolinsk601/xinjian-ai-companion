@@ -1,6 +1,7 @@
 const fs = require("node:fs");
 const http = require("node:http");
 const path = require("node:path");
+const { callProvider, publicProviders, validateConnection } = require("./src/providers");
 
 const projectRoot = path.resolve(__dirname, "..");
 const configPath = path.join(__dirname, "config.json");
@@ -42,8 +43,8 @@ function sendJson(response, status, payload) {
 function publicConfig(config) {
   const {
     minReadSeconds,
+    demoTurnsPerCharacter,
     minValidTurns,
-    freeDailyMessages,
     dailyRequestLimit,
     model,
     maxOutputTokens,
@@ -52,14 +53,47 @@ function publicConfig(config) {
   } = config;
   return {
     minReadSeconds,
+    demoTurnsPerCharacter,
     minValidTurns,
-    freeDailyMessages,
     dailyRequestLimit,
     model,
     maxOutputTokens,
     historyTurns,
     memoryLimit
   };
+}
+
+function readBody(request, limit = 20000) {
+  return new Promise((resolve, reject) => {
+    let raw = "";
+    request.setEncoding("utf8");
+    request.on("data", chunk => {
+      raw += chunk;
+      if (raw.length > limit) {
+        reject(Object.assign(new Error("请求内容过大"), { status: 413, code: "payload_too_large" }));
+        request.destroy();
+      }
+    });
+    request.on("end", () => {
+      try { resolve(raw ? JSON.parse(raw) : {}); }
+      catch { reject(Object.assign(new Error("请求格式无效"), { status: 400, code: "invalid_json" })); }
+    });
+    request.on("error", reject);
+  });
+}
+
+function validateMessages(messages) {
+  if (!Array.isArray(messages) || !messages.length || messages.length > 17) {
+    throw Object.assign(new Error("对话历史格式无效"), { status: 400, code: "invalid_messages" });
+  }
+  return messages.map(message => {
+    const role = message && message.role;
+    const content = String(message && message.content || "").trim();
+    if (!["system", "user", "assistant"].includes(role) || !content || content.length > 2400) {
+      throw Object.assign(new Error("对话内容格式无效"), { status: 400, code: "invalid_message" });
+    }
+    return { role, content };
+  });
 }
 
 function safeStaticPath(urlPathname) {
@@ -99,9 +133,13 @@ function serveStatic(request, response, url) {
 function createAppServer(options = {}) {
   const config = loadConfig(options.config);
   const version = readJson(packagePath).version;
+  const fetchImpl = options.fetchImpl || fetch;
+  const dailyCounts = new Map();
 
-  return http.createServer((request, response) => {
+  return http.createServer(async (request, response) => {
     const url = new URL(request.url, "http://localhost");
+
+    try {
 
     if (url.pathname === "/api/health") {
       if (request.method !== "GET") {
@@ -121,12 +159,60 @@ function createAppServer(options = {}) {
       return;
     }
 
+    if (url.pathname === "/api/providers") {
+      if (request.method !== "GET") return sendJson(response, 405, { error: "method_not_allowed" });
+      return sendJson(response, 200, { providers: publicProviders() });
+    }
+
+    if (url.pathname === "/api/provider/test" || url.pathname === "/api/chat") {
+      if (request.method !== "POST") return sendJson(response, 405, { error: "method_not_allowed" });
+      const body = await readBody(request);
+      const connection = validateConnection(body);
+      const isTest = url.pathname === "/api/provider/test";
+      const messages = isTest
+        ? [{ role: "user", content: "请只回复：连接成功" }]
+        : validateMessages(body.messages);
+
+      if (!isTest) {
+        const lastUser = [...messages].reverse().find(message => message.role === "user");
+        const crisisWords = ["自杀", "不想活", "想死", "轻生", "自残", "结束生命", "活着没意思"];
+        if (lastUser && crisisWords.some(word => lastUser.content.includes(word))) {
+          return sendJson(response, 422, { error: "crisis_blocked", message: "该消息需要显示危机支持信息" });
+        }
+        const clientId = String(request.headers["x-client-id"] || "");
+        if (!/^[A-Za-z0-9_-]{8,80}$/.test(clientId)) return sendJson(response, 400, { error: "invalid_client_id" });
+        const day = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai" }).format(new Date());
+        const key = `${day}:${clientId}`;
+        const used = dailyCounts.get(key) || 0;
+        if (used >= config.dailyRequestLimit) return sendJson(response, 429, { error: "daily_limit_reached", limit: config.dailyRequestLimit });
+        dailyCounts.set(key, used + 1);
+      }
+
+      const result = await callProvider({
+        ...connection,
+        messages,
+        maxTokens: isTest ? 16 : config.maxOutputTokens,
+        fetchImpl
+      });
+      return sendJson(response, 200, {
+        ok: true,
+        provider: connection.provider.id,
+        model: connection.model,
+        text: result.text,
+        usage: result.usage
+      });
+    }
+
     if (url.pathname.startsWith("/api/")) {
       sendJson(response, 404, { error: "api_not_found" });
       return;
     }
 
     serveStatic(request, response, url);
+    } catch (error) {
+      const status = error.status || 500;
+      sendJson(response, status, { error: error.code || "internal_error", message: status >= 500 && !error.code ? "服务暂时不可用" : error.message });
+    }
   });
 }
 
@@ -138,4 +224,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { createAppServer, loadConfig, publicConfig, safeStaticPath };
+module.exports = { createAppServer, loadConfig, publicConfig, safeStaticPath, validateMessages };

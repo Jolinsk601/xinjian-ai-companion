@@ -113,8 +113,11 @@ const Views = {
     if (!msgs.some(m => m.role === "char")) Store.addMessage(id, "char", c.greeting);
     const chId = Store.state.currentChapter[id];
     const ch = chId ? Store.chapter(chId) : null;
-    const left = Store.quotaLeft();
-    const mode = Store.state.settings.mode === "real" && Store.state.settings.apiKey ? "DeepSeek" : "演示模式";
+    const connection = AI.connection();
+    const remaining = Store.demoRemaining(id);
+    const canSend = !!connection || remaining > 0;
+    const provider = connection ? AI.provider(connection.provider) : null;
+    const mode = connection ? provider.label + " · " + connection.model : "演示模式 · 剩余 " + remaining + " 轮";
     return `
       <div class="chat-wrap">
         <div class="chat-head">
@@ -127,10 +130,14 @@ const Views = {
         </div>
         <div class="msgs" id="msgs">${Store.chat(id).map(m => this.msgHtml(m)).join("")}</div>
         <form class="composer" data-act="send" data-id="${c.id}">
-          <input id="chatInput" autocomplete="off" placeholder="${left > 0 ? "说点什么……" : "今日免费条数已用完"}" ${left > 0 ? "" : "disabled"}>
-          <button class="btn" type="submit" ${left > 0 ? "" : "disabled"}>发送</button>
+          <input id="chatInput" autocomplete="off" placeholder="${canSend ? "说点什么……" : "本角色的演示体验已结束"}" ${canSend ? "" : "disabled"}>
+          <button class="btn" type="submit" ${canSend ? "" : "disabled"}>发送</button>
         </form>
-        <div class="quota">${left === Infinity ? "会员 · 不限条数" : `今日剩余免费 ${left} 条 · <a href="#/wallet" style="color:var(--accent)">开通会员不限条数</a>`}</div>
+        <div class="quota">${connection
+          ? `使用自有 API Key · 每日服务端上限 40 次 · <a href="#/settings?focus=ai" style="color:var(--accent)">模型设置</a>`
+          : remaining > 0
+            ? `预设演示回复 · 剩余 ${remaining} 轮 · <a href="#/settings?focus=ai" style="color:var(--accent)">添加 API Key</a>`
+            : `<b>5 轮演示已结束</b> · <a href="#/settings?focus=ai" style="color:var(--accent)">添加 API Key 继续</a>`}</div>
       </div>`;
   },
 
@@ -244,7 +251,8 @@ const Views = {
   dashboard() {
     const ev = Store.state.events;
     const count = t => ev.filter(e => e.type === t).length;
-    const days = new Set(ev.filter(e => e.type === "visit").map(e => Store.todayKey(e.ts)));
+    const dayKey = ts => { const d = new Date(ts); return d.getFullYear() + "-" + (d.getMonth() + 1) + "-" + d.getDate(); };
+    const days = new Set(ev.filter(e => e.type === "visit").map(e => dayKey(e.ts)));
     const first = ev.length ? ev[0].ts : Date.now();
     const daysSince = Math.floor((Date.now() - first) / 86400000);
     const msgs = count("message");
@@ -286,24 +294,34 @@ const Views = {
   // ---------- 设置 ----------
   settings() {
     const s = Store.state.settings;
+    const connection = AI.connection();
+    const selectedProvider = connection ? connection.provider : "deepseek";
+    const selectedModel = connection ? connection.model : AI.provider(selectedProvider).models[0];
     return `
       <h1>设置</h1>
-      <form class="card" data-act="save-settings">
-        <h3>AI 回复模式</h3>
-        <label><input type="radio" name="mode" value="demo" ${s.mode === "demo" ? "checked" : ""}> 演示模式（本地剧本回复，不联网、不花钱）</label>
-        <label><input type="radio" name="mode" value="real" ${s.mode === "real" ? "checked" : ""}> 真实 AI（DeepSeek）</label>
-        <label>DeepSeek API Key</label>
-        <input class="field" name="apiKey" type="password" value="${esc(s.apiKey)}" placeholder="sk-...">
+      <form class="card" id="ai-settings" data-act="save-ai-settings">
+        <div class="row between"><h3>真实 AI 连接</h3><span class="${connection ? "done" : "muted"}">${connection ? "已连接" : "未配置"}</span></div>
+        <label>模型供应商</label>
+        <select class="field" name="provider" data-act="provider-select">
+          ${AI.providers.map(item => `<option value="${item.id}" ${item.id === selectedProvider ? "selected" : ""}>${esc(item.label)}</option>`).join("")}
+        </select>
         <label>模型名称</label>
-        <input class="field" name="model" value="${esc(s.model)}">
-        <label>接口地址</label>
-        <input class="field" name="baseUrl" value="${esc(s.baseUrl)}">
-        <div class="pill-note" style="margin-top:10px">API Key 只保存在你这台电脑的浏览器里，请求直接从浏览器发到 DeepSeek。这种方式只适合本地测试；正式上线必须加后端来保管 Key。如果请求失败，会自动回落到演示回复，并在聊天里提示原因。</div>
+        <input class="field" name="model" value="${esc(selectedModel)}" list="model-options" maxlength="120" required>
+        <datalist id="model-options">${AI.providers.flatMap(item => item.models).map(model => `<option value="${esc(model)}"></option>`).join("")}</datalist>
+        <label>API Key</label>
+        <input class="field" name="apiKey" type="password" value="" placeholder="${connection ? "已配置；留空则保持当前 Key" : "请输入你自己的 API Key"}" autocomplete="off">
+        <div class="pill-note" style="margin-top:10px">Key 仅保存在当前浏览器标签页，关闭后自动清除。请求通过心笺同源服务转发，Key 不写入日志、事件或文件。模型费用由对应服务商收取。</div>
+        <button class="btn block" type="submit" style="margin-top:12px">测试连接并保存</button>
+        ${connection ? `<button class="btn ghost block" type="button" data-act="clear-ai" style="margin-top:8px">清除当前 API Key</button>` : ""}
+        <p class="muted" style="margin-top:8px">如不清楚如何配置，请联系管理员获取帮助。</p>
+      </form>
+      <form class="card" data-act="save-preferences">
+        <h3>使用偏好</h3>
         <label>估算推理成本：每条消息（美元，假设值）</label>
         <input class="field" name="costPerMsg" type="number" step="0.0001" min="0" value="${s.costPerMsg}">
         <label>连续使用提醒（分钟）</label>
         <input class="field" name="remindMinutes" type="number" min="1" value="${s.remindMinutes}">
-        <button class="btn block" type="submit" style="margin-top:12px">保存</button>
+        <button class="btn block" type="submit" style="margin-top:12px">保存偏好</button>
       </form>
       <div class="card">
         <h3>数据</h3>

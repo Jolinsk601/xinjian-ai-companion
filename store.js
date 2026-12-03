@@ -13,12 +13,14 @@ const Store = {
       completed: {},         // chapterId: true
       supports: {},          // creatorId: until timestamp
       chats: {},             // charId: [{role, text, ts}]
+      demoTurns: {},         // charId: completed local demo turns
       memories: {},          // charId: [{id, text, ts}]
       currentChapter: {},    // charId: chapterId
       customCharacters: [],  // 创作者后台新建的角色
       customChapters: [],
       events: [],            // {type, ts, ...}
-      settings: { mode: "demo", apiKey: "", model: "deepseek-chat", baseUrl: "https://api.deepseek.com", costPerMsg: 0.001, remindMinutes: 120 },
+      clientId: "client_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 10),
+      settings: { mode: "demo", costPerMsg: 0.001, remindMinutes: 120 },
       session: { start: Date.now() }
     };
   },
@@ -29,6 +31,11 @@ const Store = {
       this.state = raw ? Object.assign(this.defaults(), JSON.parse(raw)) : this.defaults();
       this.state.sub = Object.assign(this.defaults().sub, this.state.sub || {});
       this.state.settings = Object.assign(this.defaults().settings, this.state.settings || {});
+      delete this.state.settings.apiKey;
+      delete this.state.settings.baseUrl;
+      delete this.state.settings.model;
+      this.state.demoTurns = this.state.demoTurns || {};
+      this.state.clientId = this.state.clientId || this.defaults().clientId;
     } catch (e) {
       this.state = this.defaults();
     }
@@ -114,15 +121,11 @@ const Store = {
     this.save();
   },
 
-  // ---- 聊天额度 ----
-  todayKey(ts = Date.now()) { const d = new Date(ts); return d.getFullYear() + "-" + (d.getMonth() + 1) + "-" + d.getDate(); },
-  messagesToday() {
-    const k = this.todayKey();
-    return this.state.events.filter(e => e.type === "message" && this.todayKey(e.ts) === k).length;
-  },
-  quotaLeft() {
-    if (this.isMember()) return Infinity;
-    return Math.max(0, SEED.pricing.freeDailyMessages - this.messagesToday());
+  demoUsed(charId) { return this.state.demoTurns[charId] || 0; },
+  demoRemaining(charId) { return Math.max(0, 5 - this.demoUsed(charId)); },
+  completeDemoTurn(charId) {
+    this.state.demoTurns[charId] = Math.min(5, this.demoUsed(charId) + 1);
+    this.save();
   },
 
   // ---- 聊天与记忆 ----

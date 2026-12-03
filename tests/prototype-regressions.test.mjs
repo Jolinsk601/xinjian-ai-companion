@@ -7,6 +7,7 @@ const root = new URL("../", import.meta.url);
 
 async function createPrototype() {
   const storage = new Map();
+  const session = new Map();
   const context = vm.createContext({
     console,
     Date,
@@ -16,11 +17,18 @@ async function createPrototype() {
       getItem(key) { return storage.get(key) ?? null; },
       setItem(key, value) { storage.set(key, String(value)); },
       removeItem(key) { storage.delete(key); }
-    }
+    },
+    sessionStorage: {
+      getItem(key) { return session.get(key) ?? null; },
+      setItem(key, value) { session.set(key, String(value)); },
+      removeItem(key) { session.delete(key); }
+    },
+    setTimeout,
+    fetch: async () => { throw new Error("unexpected fetch"); }
   });
   context.window = context;
 
-  for (const file of ["data.js", "store.js", "views.js"]) {
+  for (const file of ["data.js", "store.js", "ai.js", "views.js"]) {
     const source = await readFile(new URL(file, root), "utf8");
     vm.runInContext(source, context, { filename: file });
   }
@@ -45,6 +53,42 @@ test("chapter entry still renders the character greeting after the scene marker"
 
   assert.equal(result.greetings, 1);
   assert.match(result.html, /欢迎回来。外面下雨了吧？/);
+});
+
+test("each character gets exactly five local demo turns", async () => {
+  const context = await createPrototype();
+  const result = await vm.runInContext(`
+    (async () => {
+      const character = Store.character("lin");
+      for (let index = 0; index < 5; index += 1) await AI.reply(character, [], "你好");
+      let error = "";
+      try { await AI.reply(character, [], "第六轮"); } catch (caught) { error = caught.message; }
+      return { remaining: Store.demoRemaining("lin"), otherRemaining: Store.demoRemaining("xia"), error };
+    })()
+  `, context);
+
+  assert.equal(result.remaining, 0);
+  assert.equal(result.otherRemaining, 5);
+  assert.match(result.error, /5 轮演示体验已结束/);
+});
+
+test("legacy API keys are removed from persistent local settings", async () => {
+  const context = await createPrototype();
+  const result = vm.runInContext(`
+    (() => {
+      const state = Store.defaults();
+      state.settings.apiKey = "sk-legacy-secret";
+      state.settings.baseUrl = "https://example.com";
+      state.settings.model = "legacy-model";
+      localStorage.setItem("xinjian_mvp_v1", JSON.stringify(state));
+      Store.load();
+      return Store.state.settings;
+    })()
+  `, context);
+
+  assert.equal("apiKey" in result, false);
+  assert.equal("baseUrl" in result, false);
+  assert.equal("model" in result, false);
 });
 
 test("cancelling renewal preserves membership until its expiry", async () => {

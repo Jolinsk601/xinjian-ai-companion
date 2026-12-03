@@ -42,6 +42,7 @@ test("public config exposes the frozen validation defaults without secrets", asy
     assert.equal(body.model, "deepseek-chat");
     assert.equal("apiKey" in body, false);
     assert.equal("testAccessCode" in body, false);
+    assert.equal("freeDailyMessages" in body, false);
   });
 });
 
@@ -61,4 +62,40 @@ test("unknown API routes stay separate from static files", async () => {
     assert.equal(response.status, 404);
     assert.deepEqual(await response.json(), { error: "api_not_found" });
   });
+});
+
+test("provider list exposes presets without endpoint URLs", async () => {
+  await withServer(async baseUrl => {
+    const response = await fetch(`${baseUrl}/api/providers`);
+    const body = await response.json();
+    assert.equal(response.status, 200);
+    assert.deepEqual(body.providers.map(provider => provider.id), ["deepseek", "openai"]);
+    assert.equal(body.providers.some(provider => "endpoint" in provider), false);
+  });
+});
+
+test("connection test normalizes a provider response without exposing the key", async () => {
+  const fetchImpl = async (_url, options) => {
+    assert.match(options.headers.authorization, /^Bearer sk-test/);
+    return new Response(JSON.stringify({ choices: [{ message: { content: "连接成功" } }], usage: { total_tokens: 3 } }), {
+      status: 200,
+      headers: { "content-type": "application/json" }
+    });
+  };
+  const server = createAppServer({ config: { port: 0 }, fetchImpl });
+  await new Promise((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
+  const { port } = server.address();
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}/api/provider/test`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ provider: "deepseek", model: "deepseek-chat", apiKey: "sk-test-secret" })
+    });
+    const body = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(body.text, "连接成功");
+    assert.equal(JSON.stringify(body).includes("sk-test-secret"), false);
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+  }
 });

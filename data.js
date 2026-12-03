@@ -99,9 +99,8 @@ window.SEED = {
   crisisWords: ["自杀", "不想活", "想死", "轻生", "自残", "结束生命", "活着没意思"],
   pricing: {
     packs: [{ coins: 60, rmb: 6 }, { coins: 300, rmb: 30 }, { coins: 680, rmb: 68 }],
-    subscription: { rmb: 30, name: "心笺会员", perks: ["每日聊天不限条数", "长期记忆容量 ×5", "每月赠送 100 金币"] },
+    subscription: { rmb: 30, name: "心笺会员", perks: ["长期记忆容量 ×5", "每月赠送 100 金币", "会员身份标识"] },
     support: { coins: 180, name: "月度应援" },
-    freeDailyMessages: 30,
     freeMemorySlots: 5,
     memberMemorySlots: 25,
     // 分成比例（MVP 假设，待创作者访谈验证）
