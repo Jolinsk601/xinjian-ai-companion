@@ -67,17 +67,18 @@ const App = {
     const c = Store.character(charId);
     if (!c) return;
     this._demoPrompted = charId;
+    const demoLimit = Store.demoLimit();
     if (Store.demoRemaining(charId) <= 0) {
       this.modal(`<h3>本角色的演示体验已结束</h3>
-        <p class="soft">你已经完成了 5 轮本地演示对话。添加自己的 API Key 后，即可继续使用真实 AI 与 ${esc(c.name)} 对话。</p>
+        <p class="soft">你已经完成了 ${demoLimit} 轮本地演示对话。添加自己的 API Key 后，即可继续使用真实 AI 与 ${esc(c.name)} 对话。</p>
         <div class="row" style="margin-top:16px"><a class="btn" href="#/settings?focus=ai" data-act="close">添加我的 API Key</a>
         <a class="btn ghost" href="#/character/${c.id}" data-act="close">返回角色主页</a></div>`);
       return;
     }
     this.modal(`<h3>当前为演示体验</h3>
-      <p class="soft">当前尚未配置模型 API Key。你可以先与「${esc(c.name)}」进行 5 轮本地演示对话。演示回复来自预设内容，不会调用真实 AI，也不会产生模型费用。</p>
+      <p class="soft">当前尚未配置模型 API Key。你可以先与「${esc(c.name)}」进行 ${demoLimit} 轮本地演示对话。演示回复来自预设内容，不会调用真实 AI，也不会产生模型费用。</p>
       <div class="pill-note">如需体验完整的角色对话，请添加你自己的 API Key；如果不清楚如何配置，可以联系管理员获取帮助。</div>
-      <div class="row wrap" style="margin-top:16px"><button class="btn" data-act="start-demo">先体验 5 轮</button>
+      <div class="row wrap" style="margin-top:16px"><button class="btn" data-act="start-demo">先体验 ${demoLimit} 轮</button>
       <a class="btn ghost" href="#/settings?focus=ai" data-act="close">添加我的 API Key</a>
       <a class="muted" href="#/character/${c.id}" data-act="close">暂不体验</a></div>`);
   },
@@ -86,7 +87,7 @@ const App = {
   async send(charId, text) {
     const c = Store.character(charId);
     if (!text.trim() || this._busy) return;
-    if (!AI.hasConnection() && Store.demoRemaining(charId) <= 0) { this.toast("本角色的 5 轮演示体验已结束"); return; }
+    if (!AI.hasConnection() && Store.demoRemaining(charId) <= 0) { this.toast(`本角色的 ${Store.demoLimit()} 轮演示体验已结束`); return; }
     this._busy = true;
     Store.addMessage(charId, "user", text);
 
@@ -108,7 +109,10 @@ const App = {
     try {
       const r = await AI.reply(c, Store.chat(charId), text);
       Store.addMessage(charId, "char", r.text);
-      Store.track("message", { charId, source: r.source, model: r.model || "demo", tokens: r.usage ? r.usage.total_tokens : 0 });
+      const tokens = r.usage
+        ? (r.usage.total_tokens ?? ((r.usage.prompt_tokens || 0) + (r.usage.completion_tokens || 0)))
+        : 0;
+      Store.track("message", { charId, source: r.source, model: r.model || "demo", tokens });
       const chapterId = Store.state.currentChapter[charId];
       const chapter = chapterId ? Store.chapter(chapterId) : null;
       if (chapter) {
@@ -293,7 +297,12 @@ const App = {
     setInterval(() => this.checkReminder(), 30000);
   },
 
-  async start() { Store.load(); this.bind(); await RuntimeConfig.load(); this.route(); }
+  async start() {
+    Store.load();
+    this.bind();
+    await Promise.all([RuntimeConfig.load(), AI.loadProviders()]);
+    this.route();
+  }
 };
 
 App.start();

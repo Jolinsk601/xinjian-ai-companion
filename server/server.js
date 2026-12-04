@@ -24,9 +24,12 @@ function readJson(file) {
 
 function loadConfig(overrides = {}) {
   const fileConfig = readJson(configPath);
+  const envHost = String(process.env.HOST || "").trim();
   const envPort = Number(process.env.PORT);
   return {
+    host: "127.0.0.1",
     ...fileConfig,
+    ...(envHost ? { host: envHost } : {}),
     ...(Number.isInteger(envPort) && envPort > 0 ? { port: envPort } : {}),
     ...overrides
   };
@@ -50,7 +53,8 @@ function publicConfig(config) {
     model,
     maxOutputTokens,
     historyTurns,
-    memoryLimit
+    freeMemorySlots,
+    memberMemorySlots
   } = config;
   return {
     minReadSeconds,
@@ -60,7 +64,8 @@ function publicConfig(config) {
     model,
     maxOutputTokens,
     historyTurns,
-    memoryLimit
+    freeMemorySlots,
+    memberMemorySlots
   };
 }
 
@@ -228,8 +233,8 @@ function createAppServer(options = {}) {
 if (require.main === module) {
   const config = loadConfig();
   const server = createAppServer({ config });
-  server.listen(config.port, "127.0.0.1", () => {
-    console.log(`心笺内测服务已启动：http://127.0.0.1:${config.port}`);
+  server.listen(config.port, config.host, () => {
+    console.log(`心笺内测服务已启动：http://${config.host}:${config.port}`);
   });
 }
 

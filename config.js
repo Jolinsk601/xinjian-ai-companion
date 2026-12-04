@@ -3,7 +3,9 @@ const RuntimeConfig = {
     minReadSeconds: 45,
     minValidTurns: 3,
     demoTurnsPerCharacter: 5,
-    dailyRequestLimit: 40
+    dailyRequestLimit: 40,
+    freeMemorySlots: 5,
+    memberMemorySlots: 25
   },
 
   async load() {

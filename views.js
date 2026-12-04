@@ -142,10 +142,10 @@ const Views = {
           <button class="btn" type="submit" ${canSend ? "" : "disabled"}>发送</button>
         </form>
         <div class="quota">${connection
-          ? `使用自有 API Key · 每日服务端上限 40 次 · <a href="#/settings?focus=ai" style="color:var(--accent)">模型设置</a>`
+          ? `使用自有 API Key · 每日服务端上限 ${RuntimeConfig.values.dailyRequestLimit} 次 · <a href="#/settings?focus=ai" style="color:var(--accent)">模型设置</a>`
           : remaining > 0
             ? `预设演示回复 · 剩余 ${remaining} 轮 · <a href="#/settings?focus=ai" style="color:var(--accent)">添加 API Key</a>`
-            : `<b>5 轮演示已结束</b> · <a href="#/settings?focus=ai" style="color:var(--accent)">添加 API Key 继续</a>`}</div>
+            : `<b>${Store.demoLimit()} 轮演示已结束</b> · <a href="#/settings?focus=ai" style="color:var(--accent)">添加 API Key 继续</a>`}</div>
       </div>`;
   },
 
@@ -169,7 +169,7 @@ const Views = {
     return `
       <a class="muted" href="#/chat/${id}">← 返回聊天</a>
       <h1>${esc(c.name)} 记得的事</h1>
-      <p class="muted">聊天中你主动说出的信息（如“我叫……”“我喜欢……”）会被记住，用于让角色更懂你。你可以随时删除。容量：${list.length}/${Store.memorySlots()}${Store.isMember() ? "（会员）" : "，开通会员可扩容到 " + SEED.pricing.memberMemorySlots + " 条"}。</p>
+      <p class="muted">聊天中你主动说出的信息（如“我叫……”“我喜欢……”）会被记住，用于让角色更懂你。你可以随时删除。容量：${list.length}/${Store.memorySlots()}${Store.isMember() ? "（会员）" : "，开通会员可扩容到 " + Store.memberMemorySlots() + " 条"}。</p>
       <div class="card">
         ${list.map(m => `<div class="mem"><div>${esc(m.text)}<div class="muted">${fmtDate(m.ts)}</div></div>
           <button class="btn sm ghost" data-act="del-mem" data-char="${id}" data-id="${m.id}">删除</button></div>`).join("") || '<p class="muted">还没有记住任何事。试着告诉 TA“我叫……”或“我喜欢……”。</p>'}
@@ -267,8 +267,8 @@ const Views = {
     const coinsSpent = ev.filter(e => e.type === "unlock" || e.type === "support").reduce((s, e) => s + e.coins, 0);
     const rmbPaid = ev.filter(e => e.type === "recharge" || e.type === "subscribe").reduce((s, e) => s + e.rmb, 0);
     const costUsd = msgs * Store.state.settings.costPerMsg;
-    const realMsgs = ev.filter(e => e.type === "message" && e.source === "deepseek");
-    const tokens = realMsgs.reduce((s, e) => s + (e.tokens || 0), 0);
+    const realMsgs = ev.filter(e => e.type === "message" && e.source && e.source !== "demo" && e.source !== "crisis");
+    const tokens = realMsgs.reduce((s, e) => s + (Number(e.tokens) || 0), 0);
     const byChar = {};
     ev.filter(e => e.type === "message").forEach(e => { byChar[e.charId] = (byChar[e.charId] || 0) + 1; });
     const main = Object.entries(byChar).sort((a, b) => b[1] - a[1])[0];
@@ -283,7 +283,7 @@ const Views = {
         <div class="kpi"><div class="v">¥${rmbPaid}</div><div class="k">付费金额（充值 + 会员）</div></div>
         <div class="kpi"><div class="v">${coinsSpent}</div><div class="k">消耗金币（解锁 + 应援）</div></div>
         <div class="kpi"><div class="v">$${costUsd.toFixed(3)}</div><div class="k">估算推理成本（每条 $${Store.state.settings.costPerMsg}，假设值）</div></div>
-        <div class="kpi"><div class="v">${tokens}</div><div class="k">DeepSeek 实际消耗 tokens</div></div>
+        <div class="kpi"><div class="v">${tokens}</div><div class="k">真实模型实际消耗 tokens</div></div>
       </div>
       <h2>付费结构</h2>
       <div class="card"><table>
@@ -303,8 +303,10 @@ const Views = {
   settings() {
     const s = Store.state.settings;
     const connection = AI.connection();
-    const selectedProvider = connection ? connection.provider : "deepseek";
-    const selectedModel = connection ? connection.model : AI.provider(selectedProvider).models[0];
+    const selectedProvider = connection && AI.providers.some(item => item.id === connection.provider)
+      ? connection.provider
+      : (AI.providers[0] ? AI.providers[0].id : "deepseek");
+    const selectedModel = connection ? connection.model : ((AI.provider(selectedProvider).models || [])[0] || "");
     return `
       <h1>设置</h1>
       <form class="card" id="ai-settings" data-act="save-ai-settings">

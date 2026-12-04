@@ -15,13 +15,13 @@
 
 - 产品原型主流程；
 - Node 同源静态服务和 API；
-- DeepSeek / OpenAI-compatible BYOK；
-- 每角色 5 轮本地演示；
+- DeepSeek / OpenAI / SiliconFlow 预设白名单 BYOK（纯用户自有 Key，无平台兜底 Key）；
+- 每角色可配置本地演示轮数（默认 5 轮）；
 - 45 秒有效阅读；
 - 章节关键词目标和有效对话判定；
 - 服务端章节完成判定；
 - 下一章前置守卫；
-- 12 项自动化测试。
+- 17 项自动化测试。
 
 当前最重要的下一步不是继续加页面，而是：
 
@@ -49,6 +49,7 @@
 
 | 参数 | 当前值 |
 | --- | ---: |
+| 默认监听地址 / 端口 | `127.0.0.1:4173`（支持 `HOST` / `PORT` 环境变量覆盖） |
 | 每角色演示轮数 | 5 |
 | 最低有效阅读时间 | 45 秒 |
 | 最低有效聊天轮数 | 3 |
@@ -56,7 +57,7 @@
 | 默认模型 | `deepseek-chat` |
 | 最大输出 | 300 tokens |
 | 注入历史 | 最近 8 轮（服务端配置；当前前端最多发送 16 条历史消息） |
-| 记忆规划容量 | 60 条（当前 UI 仍为免费 5 / 会员 25） |
+| 单角色记忆容量（普通 / 模拟会员） | 5 条 / 25 条 |
 
 统一有效章节口径：
 
@@ -90,7 +91,7 @@ npm run check
 
 当前证据：
 
-- 12 项 Node 自动化测试通过；
+- 17 项 Node 自动化测试通过；
 - 所有 JavaScript 文件通过 `node --check`；
 - 浏览器已验证 45 秒阅读计时；
 - 未达标时下一章被阻止；
@@ -116,7 +117,7 @@ npm run check
 ├── server/
 │   ├── server.js             # HTTP 服务和 API 路由
 │   ├── config.json           # 冻结参数
-│   ├── .env.example          # 环境变量模板（目前 BYOK 不依赖平台 Key）
+│   ├── .env.example          # 环境变量模板（HOST、PORT、TEST_ACCESS_CODE，纯 BYOK 不含平台 Key）
 │   └── src/
 │       ├── providers.js      # 供应商白名单、请求适配和错误归一化
 │       └── chapter-validation.js # 服务端章节目标和有效解锁计算
@@ -149,7 +150,7 @@ data.js → config.js → valid.js → store.js → ai.js → views.js → app.j
 - 未配置 Key 时，每个角色提供 5 轮本地预设回复；
 - 首次进入聊天显示演示模式弹窗；
 - 第 5 轮后禁用输入并引导添加 Key；
-- DeepSeek 和 OpenAI 白名单供应商；
+- DeepSeek、OpenAI（官方兼容接口）和 SiliconFlow（硅基流动）预设白名单供应商，前端启动时从 `/api/providers` 同步；
 - 支持推荐模型和自定义模型名；
 - Key 只存 `sessionStorage`；
 - 浏览器不再直连模型供应商；
@@ -288,7 +289,7 @@ Content-Type: application/json
 
 6. **服务端判定仍可被技术用户伪造**：服务端重新计算规则，但 `readSeconds` 和 `userTurns` 仍由客户端上报。薄服务内测可接受，但必须在文档中承认，不可当作正式计费依据。
 
-7. **真实供应商尚未使用真实 Key 完整冒烟**：适配层通过 mock 测试；需要 DeepSeek 和至少一个 OpenAI-compatible 模型各验证一次。
+7. **真实供应商尚未使用真实 Key 完整冒烟**：适配层通过 mock 测试；需要 DeepSeek、OpenAI 和 SiliconFlow 各验证一次。
 
 ### P1：强烈建议内测前完成
 
@@ -299,8 +300,7 @@ Content-Type: application/json
 - 输出安全检查；
 - iOS Safari、微信浏览器、Android Chrome 真机冒烟；
 - 断网、模型超时、错误 Key 和服务重启测试；
-- 隐私、BYOK 费用和模拟资产说明；
-- README 文件职责仍有少量旧措辞，可在下一阶段同步更新。
+- 隐私、BYOK 费用和模拟资产说明。
 
 ## 8. 推荐下一步执行顺序
 
@@ -345,10 +345,11 @@ server/data/usage.json
 新增：
 
 - `GET /api/memory?charId=`
+- `POST /api/memory`
 - `PATCH /api/memory/:id`
 - `DELETE /api/memory/:id`
 
-要求软删除、操作时间、分类、容量和连续 3 轮不再召回测试。
+要求按 `clientId + charId` 隔离（普通 5 条 / 模拟会员 25 条），支持软删除、操作时间、5 类预设分类（`identity` / `preference` / `life` / `important_date` / `manual`）和连续 3 轮不再召回测试。
 
 ### 阶段 D：访问控制和内测准备
 
@@ -367,9 +368,9 @@ server/data/usage.json
 - 自定义章节可配置目标并完成；
 - 记忆编辑、删除和召回通过；
 - 测试口令阻止未授权访问；
-- DeepSeek 和 OpenAI-compatible 各通过真实调用；
+- DeepSeek、OpenAI 和 SiliconFlow 各通过真实调用；
 - iOS Safari、微信内浏览器、Android Chrome 各通过一次；
-- 12 项现有测试持续通过，并补充存储/事件/记忆测试。
+- 17 项现有测试持续通过，并补充存储/事件/记忆测试。
 
 ## 10. Git 历史与恢复点
 

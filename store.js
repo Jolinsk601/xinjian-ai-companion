@@ -170,10 +170,16 @@ const Store = {
     return this.chapters(ch.charId).find(item => item.no === ch.no - 1) || null;
   },
 
+  demoLimit() {
+    const raw = typeof RuntimeConfig !== "undefined" && RuntimeConfig.values ? RuntimeConfig.values.demoTurnsPerCharacter : undefined;
+    const configured = Number(raw);
+    return Number.isInteger(configured) && configured >= 0 ? configured : 5;
+  },
   demoUsed(charId) { return this.state.demoTurns[charId] || 0; },
-  demoRemaining(charId) { return Math.max(0, 5 - this.demoUsed(charId)); },
+  demoRemaining(charId) { return Math.max(0, this.demoLimit() - this.demoUsed(charId)); },
   completeDemoTurn(charId) {
-    this.state.demoTurns[charId] = Math.min(5, this.demoUsed(charId) + 1);
+    const limit = this.demoLimit();
+    this.state.demoTurns[charId] = Math.min(limit, this.demoUsed(charId) + 1);
     this.save();
   },
 
@@ -181,7 +187,17 @@ const Store = {
   chat(charId) { return this.state.chats[charId] || (this.state.chats[charId] = []); },
   addMessage(charId, role, text) { this.chat(charId).push({ role, text, ts: Date.now() }); this.save(); },
   memories(charId) { return this.state.memories[charId] || (this.state.memories[charId] = []); },
-  memorySlots() { return this.isMember() ? SEED.pricing.memberMemorySlots : SEED.pricing.freeMemorySlots; },
+  freeMemorySlots() {
+    const raw = typeof RuntimeConfig !== "undefined" && RuntimeConfig.values ? RuntimeConfig.values.freeMemorySlots : undefined;
+    const configured = Number(raw);
+    return Number.isInteger(configured) && configured > 0 ? configured : SEED.pricing.freeMemorySlots;
+  },
+  memberMemorySlots() {
+    const raw = typeof RuntimeConfig !== "undefined" && RuntimeConfig.values ? RuntimeConfig.values.memberMemorySlots : undefined;
+    const configured = Number(raw);
+    return Number.isInteger(configured) && configured > 0 ? configured : SEED.pricing.memberMemorySlots;
+  },
+  memorySlots() { return this.isMember() ? this.memberMemorySlots() : this.freeMemorySlots(); },
   addMemory(charId, text) {
     const list = this.memories(charId);
     if (list.some(m => m.text === text)) return false;

@@ -4,8 +4,21 @@ const AI_SESSION_KEY = "xinjian_ai_connection_v1";
 const AI = {
   providers: [
     { id: "deepseek", label: "DeepSeek", models: ["deepseek-chat", "deepseek-reasoner"] },
-    { id: "openai", label: "OpenAI（兼容接口）", models: ["gpt-4.1-mini", "gpt-4o-mini"] }
+    { id: "openai", label: "OpenAI（官方兼容接口）", models: ["gpt-4.1-mini", "gpt-4o-mini"] },
+    { id: "siliconflow", label: "SiliconFlow（硅基流动）", models: ["deepseek-ai/DeepSeek-V3", "Qwen/Qwen2.5-72B-Instruct"] }
   ],
+
+  async loadProviders() {
+    try {
+      const response = await fetch("/api/providers", { cache: "no-store" });
+      if (!response.ok) return this.providers;
+      const body = await response.json();
+      if (body && Array.isArray(body.providers) && body.providers.length) {
+        this.providers = body.providers;
+      }
+    } catch (error) { /* 使用本地预设供应商列表 */ }
+    return this.providers;
+  },
 
   isCrisis(text) { return SEED.crisisWords.some(word => text.includes(word)); },
 
@@ -71,7 +84,7 @@ const AI = {
   async reply(char, history, userText) {
     const connection = this.connection();
     if (!connection) {
-      if (Store.demoRemaining(char.id) <= 0) throw new Error("本角色的 5 轮演示体验已结束");
+      if (Store.demoRemaining(char.id) <= 0) throw new Error(`本角色的 ${Store.demoLimit()} 轮演示体验已结束`);
       await new Promise(resolve => setTimeout(resolve, 350 + Math.random() * 350));
       Store.completeDemoTurn(char.id);
       return { text: this.demoReply(char, userText), source: "demo" };

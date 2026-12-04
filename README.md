@@ -18,10 +18,10 @@ npm start
 
 内测配置：<http://127.0.0.1:4173/api/config>
 
-如需修改端口：
+如需修改监听地址或端口（默认监听 `127.0.0.1:4173`）：
 
 ```bash
-PORT=4180 npm start
+HOST=0.0.0.0 PORT=4180 npm start
 ```
 
 ## 功能
@@ -39,7 +39,7 @@ PORT=4180 npm start
 
 ## 真实 AI 与 API Key
 
-真实 AI 支持 DeepSeek 和预设的 OpenAI 兼容接口。进入“设置 → 真实 AI 连接”，选择供应商和模型，填写自己的 API Key，通过连接测试后即可使用。
+真实 AI 支持 DeepSeek、OpenAI（官方兼容接口）和 SiliconFlow（硅基流动）预设白名单供应商。进入“设置 → 真实 AI 连接”，选择供应商和模型，填写自己的 API Key，通过连接测试后即可使用。
 
 API Key 只保存在当前浏览器标签页的 `sessionStorage`，关闭标签页后清除；模型请求通过同源 Node 服务转发。服务端不会把 Key 写入日志、事件或文件，也不允许用户填写任意 API 地址。
 
@@ -63,7 +63,7 @@ npm run check
 | `config.js` | 前端配置、功能开关与冻结参数 |
 | `data.js` | 预置创作者、角色、章节、价格与分成比例（原创虚构内容） |
 | `store.js` | 本地数据：钱包、会员、记忆、埋点 |
-| `ai.js` | 演示回复、DeepSeek 调用、提示词、危机识别、记忆抽取 |
+| `ai.js` | 演示回复、同源多供应商 AI 请求、提示词、危机识别、记忆抽取 |
 | `valid.js` | 有效阅读、目标匹配和章节完成规则 |
 | `views.js` | 各页面 |
 | `app.js` | 路由与交互 |

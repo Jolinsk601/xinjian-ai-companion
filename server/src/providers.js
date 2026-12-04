@@ -7,9 +7,15 @@ const PROVIDERS = {
   },
   openai: {
     id: "openai",
-    label: "OpenAI（兼容接口）",
+    label: "OpenAI（官方兼容接口）",
     endpoint: "https://api.openai.com/v1/chat/completions",
     models: ["gpt-4.1-mini", "gpt-4o-mini"]
+  },
+  siliconflow: {
+    id: "siliconflow",
+    label: "SiliconFlow（硅基流动）",
+    endpoint: "https://api.siliconflow.cn/v1/chat/completions",
+    models: ["deepseek-ai/DeepSeek-V3", "Qwen/Qwen2.5-72B-Instruct"]
   }
 };
 

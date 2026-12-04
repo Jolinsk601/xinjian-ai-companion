@@ -128,3 +128,81 @@ test("cancelling renewal preserves membership until its expiry", async () => {
   assert.equal(result.autoRenew, false);
   assert.match(result.wallet, /已取消自动续费，当期权益保留至/);
 });
+
+test("dashboard aggregates real tokens across deepseek, openai and siliconflow while ignoring demo", async () => {
+  const context = await createPrototype();
+  const html = vm.runInContext(`
+    (() => {
+      Store.track("message", { charId: "lin", source: "deepseek", model: "deepseek-chat", tokens: 120 });
+      Store.track("message", { charId: "lin", source: "openai", model: "gpt-4.1-mini", tokens: 80 });
+      Store.track("message", { charId: "lin", source: "siliconflow", model: "deepseek-ai/DeepSeek-V3", tokens: 55 });
+      Store.track("message", { charId: "lin", source: "demo", model: "demo", tokens: 999 });
+      Store.track("message", { charId: "lin", source: "crisis" });
+      return Views.dashboard();
+    })()
+  `, context);
+
+  assert.match(html, /<div class="v">255<\/div><div class="k">真实模型实际消耗 tokens<\/div>/);
+});
+
+test("frontend provider selector syncs from /api/providers", async () => {
+  const context = await createPrototype();
+  context.fetch = async url => {
+    assert.equal(url, "/api/providers");
+    return {
+      ok: true,
+      async json() {
+        return {
+          providers: [
+            { id: "deepseek", label: "DeepSeek", models: ["deepseek-chat"] },
+            { id: "siliconflow", label: "SiliconFlow（硅基流动）", models: ["deepseek-ai/DeepSeek-V3"] }
+          ]
+        };
+      }
+    };
+  };
+
+  const html = await vm.runInContext(`
+    (async () => {
+      await AI.loadProviders();
+      return Views.settings();
+    })()
+  `, context);
+
+  assert.match(html, /SiliconFlow（硅基流动）/);
+  assert.match(html, /deepseek-ai\/DeepSeek-V3/);
+  assert.doesNotMatch(html, /gpt-4\.1-mini/);
+});
+
+test("demo turn limit and memory slots follow RuntimeConfig values", async () => {
+  const context = await createPrototype();
+  const result = await vm.runInContext(`
+    (async () => {
+      RuntimeConfig.values.demoTurnsPerCharacter = 3;
+      RuntimeConfig.values.freeMemorySlots = 4;
+      RuntimeConfig.values.memberMemorySlots = 18;
+      const character = Store.character("lin");
+      for (let index = 0; index < 3; index += 1) await AI.reply(character, [], "你好");
+      let error = "";
+      try { await AI.reply(character, [], "第四轮"); } catch (caught) { error = caught.message; }
+      for (let index = 0; index < 6; index += 1) Store.addMemory("lin", "记忆条目" + index);
+      const freeCount = Store.memories("lin").length;
+      const memoryHtml = Views.memory(["lin"]);
+      const chatHtml = Views.chat(["lin"]);
+      Store.subscribe();
+      return {
+        error,
+        freeCount,
+        memberSlots: Store.memorySlots(),
+        memoryHtml,
+        chatHtml
+      };
+    })()
+  `, context);
+
+  assert.match(result.error, /3 轮演示体验已结束/);
+  assert.equal(result.freeCount, 4);
+  assert.equal(result.memberSlots, 18);
+  assert.match(result.memoryHtml, /容量：4\/4，开通会员可扩容到 18 条/);
+  assert.match(result.chatHtml, /3 轮演示已结束/);
+});
