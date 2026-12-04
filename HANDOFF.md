@@ -24,12 +24,12 @@
 - 服务端 JSONL/JSON 原子持久化（`events.jsonl`、`usage.json`、`custom-chapters.json`）、`.bak` 损坏恢复与严格脱敏；
 - 客户端全链路事件上报（`POST /api/events`）与独立管理员口令保护的 14 项全局漏斗看板（`GET /api/dashboard`）；
 - 服务端记忆 CRUD、软删除、5 类分类、5/25 容量限制与 `/api/chat` 权威召回剔除；
-- 7 章沉浸剧情扩写、多条记忆同时抽取、无 Key 耗尽时解锁前提醒与章节达标直跳下一章交互；
-- 29 项自动化测试。
+- `TEST_ACCESS_CODE` 封闭内测邀请口令门禁（HMAC `HttpOnly` Cookie + 防爆破限流）、模型输出安全拦截与断网/超时/错 Key 归一化；
+- SHA-256 校验一键备份/恢复脚本（`npm run backup` / `npm run restore`）、真实模型安全冒烟脚本（`npm run smoke:provider`）与内测部署手册 [`DEPLOY_BETA.md`](DEPLOY_BETA.md)；
+- 移动端 `100dvh`、底部安全区与 `16px` 防自动缩放适配，以及 7 章沉浸剧情扩写与聊天体验打磨；
+- 32 项自动化测试。
 
-当前最重要的下一步不是继续加页面，而是：
-
-1. 测试访问口令门禁、备份恢复脚本、输出安全与真机/真实模型冒烟（阶段 D）。
+当前工程开发（阶段 0–4）已全部就绪，开测前仅需由项目负责人在本机使用自有真实 Key 跑一次 `npm run smoke:provider`（DeepSeek / OpenAI / SiliconFlow）并在物理手机上扫一眼最终内测链接即可启动首批 3 人种子测试。
 
 ## 1. 产品与冻结范围
 
@@ -92,7 +92,7 @@ npm run check
 
 当前证据：
 
-- 29 项 Node 自动化测试通过；
+- 32 项 Node 自动化测试通过；
 - 所有 JavaScript 文件通过 `node --check`；
 - 浏览器已验证 45 秒阅读计时；
 - 未达标时下一章被阻止；
@@ -120,20 +120,27 @@ npm run check
 │   ├── config.json           # 冻结参数
 │   ├── .env.example          # 环境变量模板（HOST、PORT、ADMIN_ACCESS_CODE、TEST_ACCESS_CODE，纯 BYOK）
 │   ├── data/                     # Git 忽略运行数据（events.jsonl / usage.json / custom-chapters.json）
+│   ├── scripts/
+│   │   ├── backup.js             # 带 SHA-256 清单校验的数据快照备份脚本
+│   │   ├── restore.js            # 校验 SHA-256 并自动保留 pre-restore 快照的恢复脚本
+│   │   └── smoke-provider.js     # 不落盘真实 Key 的三家模型连通与对话冒烟脚本
 │   └── src/
-│       ├── providers.js          # 供应商白名单、请求适配和错误归一化
+│       ├── providers.js          # 供应商白名单、请求适配、断网/超时归一化与输出安全拦截
 │       ├── chapter-validation.js # 服务端章节目标和有效解锁计算
 │       ├── storage.js            # 单进程写队列、.tmp 原子替换、.bak 损坏恢复与容量裁剪
 │       ├── events.js             # 双重脱敏事件记录、客户端事件白名单与原始事件零误差复算
 │       ├── usage.js              # 每日 BYOK 配额、章节达标与自定义章节目标持久化
 │       ├── dashboard.js          # 管理员常量时间鉴权与 14 项核心指标/有效解锁分成聚合
-│       └── memory.js             # 按 clientId+charId 隔离的记忆 CRUD、软删除与召回过滤
+│       ├── memory.js             # 按 clientId+charId 隔离的记忆 CRUD、软删除与召回过滤
+│       └── access-gate.js        # 封闭内测邀请口令门禁、HMAC Cookie 与防爆破限流
+├── DEPLOY_BETA.md                # 封闭内测部署、备份恢复与种子用户邀请手册
 └── tests/
     ├── prototype-regressions.test.mjs
     ├── server-foundation.test.mjs
     ├── persistence-stage1.test.mjs
     ├── dashboard-stage2.test.mjs
-    └── memory-stage3.test.mjs
+    ├── memory-stage3.test.mjs
+    └── beta-readiness-stage4.test.mjs
 ```
 
 脚本加载顺序不可随意调整：
@@ -272,6 +279,10 @@ Content-Type: application/json
 
 需要请求头 `X-Client-Id`，按 `clientId + charId` 隔离持久化长期记忆（`server/data/memories.json`，配 `.bak` 备份；普通 5 条 / 模拟会员 25 条），支持 5 类分类与软删除时间戳审计；`/api/chat` 转发前权威过滤已软删除条目。
 
+### `GET /api/auth/status`、`POST /api/auth/verify`、`POST /api/auth/logout`
+
+当配置了 `TEST_ACCESS_CODE` 时启用封闭内测门禁：未验证请求访问 `/` 返回内测口令页，访问静态数据文件与业务 API 一律返回 `401 access_code_required`；验证通过后签发 7 天有效期的 HMAC `HttpOnly; SameSite=Lax` Cookie（口令明文不入 Cookie、不入日志），并具备单 IP 每分钟防爆破限流。
+
 ## 6. 状态与隐私边界
 
 ### 浏览器持久状态
@@ -308,23 +319,12 @@ Content-Type: application/json
 - `custom-chapters.json`：按 `clientId + chapterId` 绑定的创作者自定义章节目标关键词；
 - `memories.json`：按 `clientId + charId` 隔离的用户长期记忆与软删除审计状态（正文不进 `events.jsonl`）。
 
-## 7. 明确缺口与风险
+## 7. 明确边界与开测前人工确认项
 
-### P0：进入 10–20 人封闭内测前必须完成
-
-1. **没有测试访问控制**：任何能访问服务地址的人都能打开页面；需要测试口令或邀请令牌（阶段 D）。
-
-2. **服务端判定仍可被技术用户伪造**：服务端重新计算规则，但 `readSeconds` 和 `userTurns` 仍由客户端上报。薄服务内测可接受，但必须在文档中承认，不可当作正式计费依据。
-
-3. **真实供应商尚未使用真实 Key 完整冒烟**：适配层通过 mock 测试；需要 DeepSeek、OpenAI 和 SiliconFlow 各验证一次。
-
-### P1：强烈建议内测前完成
-
-- 备份和恢复脚本；
-- 输出安全检查；
-- iOS Safari、微信浏览器、Android Chrome 真机冒烟；
-- 断网、模型超时、错误 Key 测试；
-- 隐私、BYOK 费用和模拟资产说明。
+1. **服务端判定在薄服务架构下的边界**：服务端重新计算规则，但 `readSeconds` 和 `userTurns` 仍由客户端上报。封闭内测模拟资产验证可接受，不可直接作为正式真钱结算依据。
+2. **真实供应商自有 Key 冒烟（待负责人在终端用自有 Key 执行 1 次）**：适配层及断网/超时/错 Key/不安全输出均已通过自动化测试；开测前请按 [`DEPLOY_BETA.md`](DEPLOY_BETA.md) 执行 `npm run smoke:provider` 验证 DeepSeek、OpenAI 与 SiliconFlow 真实连通。
+3. **移动端物理真机抽检**：已在真实 Chromium 内核下完成 `375×667`（微信小屏视口）、`390×844`（iOS Safari 视口）与 `412×915`（Android Chrome 视口）布局、无横向溢出与 `16px` 输入防缩放验证；正式发给 10–20 人前建议用手机实机扫开内测链接确认一次。
+4. **危机文案合规提示**：站内 `12356 / 120 / 110` 危机拦截属于安全兜底，不构成医疗或心理咨询服务。
 
 ## 8. 推荐下一步执行顺序
 
@@ -375,7 +375,7 @@ server/data/usage.json
 
 要求按 `clientId + charId` 隔离（普通 5 条 / 模拟会员 25 条），支持软删除、操作时间、5 类预设分类（`identity` / `preference` / `life` / `important_date` / `manual`）和连续 3 轮不再召回测试。
 
-### 阶段 D：访问控制和内测准备
+### 阶段 D：访问控制和内测准备（工程部分已完成）
 
 - 测试口令；
 - 邀请说明；
@@ -422,6 +422,4 @@ aaf1eea chore: import original prototype baseline
 
 ## 12. 当前结论
 
-心笺已经从纯浏览器原型进入“薄服务内测开发中”状态。产品体验和章节有效闭环已经成立，初版封闭内测完成度约 70%。剩余工作集中在服务端数据可信度、跨用户可观测性、记忆服务化和测试访问控制。
-
-在这些缺口完成前，可以用于本机演示和开发验收，不应称为可公开内测或可上线产品。
+心笺已完成阶段 0–4 全部封闭内测工程建设（32 项自动化测试通过）：产品核心剧情与陪伴闭环、JSONL/JSON 原子持久化、跨用户 14 项漏斗看板、长期记忆软删除与召回过滤、以及封闭内测口令门禁和一键备份恢复均已就绪。完成自有真实 Key 的 `npm run smoke:provider` 冒烟后，即可按“先 3 名种子用户 → 再 10–20 人”启动 7 天封闭内测（注意：本版本仅限受邀封闭内测，不可用于真钱交易或公开发布）。

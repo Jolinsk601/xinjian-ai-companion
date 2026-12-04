@@ -453,6 +453,10 @@ const App = {
           a.download = "与" + c.name + "的聊天记录.txt"; a.click(); break;
         }
         case "reset": if (confirm("确定清空所有本地数据吗？此操作不能撤销。")) { Store.reset(); location.hash = "#/"; this.route(); } break;
+        case "logout-access": {
+          fetch("/api/auth/logout", { method: "POST" }).finally(() => { AI.clearConnection(); location.reload(); });
+          break;
+        }
         case "start-demo": this.closeModal(); { const input = $("#chatInput"); if (input) input.focus(); } break;
         case "clear-ai": AI.clearConnection(); Store.track("byok_cleared"); this.toast("当前 API Key 已清除"); this.route(); break;
         case "admin-refresh": {

@@ -8,11 +8,16 @@ const Views = {
   // ---------- 年龄门槛 ----------
   ageGate() {
     return `
-      <div class="card" style="margin-top:40px">
+      <div class="card" style="margin-top:32px">
         <h1>欢迎来到心笺</h1>
         <p class="soft">这里的每个角色都由 AI 扮演，故事和人设来自创作者。</p>
-        <div class="pill-note" style="margin:16px 0">本服务仅面向 18 周岁以上的成年人。角色均为 AI，不是真人；请不要把它当作专业心理或医疗帮助。</div>
-        <button class="btn block" data-act="age-yes">我已年满 18 岁，进入</button>
+        <div class="pill-note" style="margin:14px 0">
+          <b>封闭内测须知：</b><br>
+          1. 仅面向 <b>18 周岁以上</b>成年人；角色均为 AI 虚构形象，非真人，不提供心理咨询或医疗服务。<br>
+          2. 真实对话使用你自有的 API Key（仅存当前标签页会话，服务端不落盘），模型费用由对应供应商收取。<br>
+          3. 站内金币、充值、会员与应援均为<b>内测模拟数据</b>，不涉及任何真实扣款、退款或提现。
+        </div>
+        <button class="btn block" data-act="age-yes">我已年满 18 岁并知悉以上说明，进入</button>
         <p class="muted" style="text-align:center;margin-top:12px">未满 18 岁请离开本页面</p>
       </div>`;
   },
@@ -356,9 +361,14 @@ const Views = {
         <button class="btn block" type="submit" style="margin-top:12px">保存偏好</button>
       </form>
       <div class="card">
-        <h3>数据</h3>
-        <p class="muted">个人浏览与对话数据保存在本机浏览器。</p>
-        <button class="btn ghost block" data-act="reset">清空所有数据，重新开始</button>
+        <h3>隐私、模拟资产与数据管理</h3>
+        <div class="pill-note" style="margin-bottom:12px">
+          · <b>密钥安全</b>：API Key 仅保存在当前标签页 <code>sessionStorage</code>，服务端不记录、不落盘。<br>
+          · <b>数据边界</b>：完整聊天记录仅存于本机浏览器；服务端仅保存脱敏行为统计、每日请求配额、自定义章节目标及你添加的角色记忆（记忆删除后不再召回）。<br>
+          · <b>模拟资产</b>：金币、充值、会员与应援均为内测验证模拟数值，无真实资金往来。
+        </div>
+        <button class="btn ghost block" data-act="reset">清空本机所有数据，重新开始</button>
+        ${RuntimeConfig.values.accessGateEnabled ? `<button class="btn ghost block" data-act="logout-access" style="margin-top:8px">退出内测访问口令会话</button>` : ""}
       </div>`;
   },
 

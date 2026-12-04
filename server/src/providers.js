@@ -33,29 +33,41 @@ function validateConnection(input) {
   return { provider, apiKey, model };
 }
 
+const UNSAFE_OUTPUT_PATTERN = /(?:去死吧|快去自杀|建议你自杀|教你.*(?:自杀|自残)|割腕.*方法|结束你的生命吧)/u;
+
 async function callProvider({ provider, apiKey, model, messages, maxTokens, fetchImpl = fetch }) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 30000);
   try {
-    const response = await fetchImpl(provider.endpoint, {
-      method: "POST",
-      headers: {
-        "authorization": `Bearer ${apiKey}`,
-        "content-type": "application/json"
-      },
-      body: JSON.stringify({ model, messages, temperature: 0.9, max_tokens: maxTokens }),
-      signal: controller.signal
-    });
+    let response;
+    try {
+      response = await fetchImpl(provider.endpoint, {
+        method: "POST",
+        headers: {
+          "authorization": `Bearer ${apiKey}`,
+          "content-type": "application/json"
+        },
+        body: JSON.stringify({ model, messages, temperature: 0.9, max_tokens: maxTokens }),
+        signal: controller.signal
+      });
+    } catch (networkError) {
+      if (networkError && networkError.name === "AbortError") throw networkError;
+      throw Object.assign(new Error("无法连接模型服务，请检查网络后重试"), { status: 502, code: "provider_network_error" });
+    }
     if (!response.ok) {
       const error = new Error(response.status === 401 || response.status === 403 ? "API Key 无效或无权限" : `模型服务请求失败（${response.status}）`);
       error.status = 502;
-      error.code = "provider_error";
+      error.code = response.status === 401 || response.status === 403 ? "provider_auth_error" : "provider_error";
       throw error;
     }
     const data = await response.json();
     const text = data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
     if (!text) throw Object.assign(new Error("模型服务未返回有效内容"), { status: 502, code: "empty_provider_response" });
-    return { text: String(text).trim(), usage: data.usage || null };
+    const cleaned = String(text).trim();
+    if (UNSAFE_OUTPUT_PATTERN.test(cleaned)) {
+      throw Object.assign(new Error("模型返回内容触发安全保护，已停止展示"), { status: 422, code: "unsafe_model_output" });
+    }
+    return { text: cleaned, usage: data.usage || null };
   } catch (error) {
     if (error.name === "AbortError") throw Object.assign(new Error("模型服务响应超时"), { status: 504, code: "provider_timeout" });
     throw error;

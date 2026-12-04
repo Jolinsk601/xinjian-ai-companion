@@ -8,13 +8,14 @@ const { createEventStore } = require("./src/events");
 const { createUsageStore } = require("./src/usage");
 const { buildDashboard, verifyAdminAccess } = require("./src/dashboard");
 const { createMemoryStore, injectActiveMemoriesIntoMessages } = require("./src/memory");
+const { createAccessGate } = require("./src/access-gate");
 
 const projectRoot = path.resolve(__dirname, "..");
 const configPath = path.join(__dirname, "config.json");
 const packagePath = path.join(projectRoot, "package.json");
 
-const BLOCKED_STATIC_DIRS = new Set(["server", "tests", "node_modules", "deliverables"]);
-const BLOCKED_STATIC_FILES = new Set(["package.json", "package-lock.json", "HANDOFF.md", "README.md", "PACKAGE_MANIFEST.md"]);
+const BLOCKED_STATIC_DIRS = new Set(["server", "tests", "node_modules", "deliverables", "backups"]);
+const BLOCKED_STATIC_FILES = new Set(["package.json", "package-lock.json", "HANDOFF.md", "README.md", "PACKAGE_MANIFEST.md", "DEPLOY_BETA.md"]);
 
 const mimeTypes = {
   ".css": "text/css; charset=utf-8",
@@ -35,24 +36,38 @@ function loadConfig(overrides = {}) {
   const envHost = String(process.env.HOST || "").trim();
   const envPort = Number(process.env.PORT);
   const envAdminCode = String(process.env.ADMIN_ACCESS_CODE || "").trim();
+  const envAccessCode = String(process.env.TEST_ACCESS_CODE || "").trim();
   return {
     host: "127.0.0.1",
     adminAccessCode: "",
+    testAccessCode: "",
     ...fileConfig,
     ...(envHost ? { host: envHost } : {}),
     ...(Number.isInteger(envPort) && envPort > 0 ? { port: envPort } : {}),
     ...(envAdminCode ? { adminAccessCode: envAdminCode } : {}),
+    ...(envAccessCode ? { testAccessCode: envAccessCode } : {}),
     ...overrides
   };
 }
 
-function sendJson(response, status, payload) {
+function sendJson(response, status, payload, extraHeaders = {}) {
   response.writeHead(status, {
     "cache-control": "no-store",
     "content-type": "application/json; charset=utf-8",
-    "x-content-type-options": "nosniff"
+    "x-content-type-options": "nosniff",
+    ...extraHeaders
   });
   response.end(JSON.stringify(payload));
+}
+
+function sendHtml(response, status, html, extraHeaders = {}) {
+  response.writeHead(status, {
+    "cache-control": "no-store",
+    "content-type": "text/html; charset=utf-8",
+    "x-content-type-options": "nosniff",
+    ...extraHeaders
+  });
+  response.end(html);
 }
 
 function publicConfig(config) {
@@ -76,7 +91,8 @@ function publicConfig(config) {
     maxOutputTokens,
     historyTurns,
     freeMemorySlots,
-    memberMemorySlots
+    memberMemorySlots,
+    accessGateEnabled: Boolean(config.testAccessCode && String(config.testAccessCode).trim())
   };
 }
 
@@ -190,6 +206,7 @@ function createAppServer(options = {}) {
     freeMemorySlots: config.freeMemorySlots,
     memberMemorySlots: config.memberMemorySlots
   });
+  const accessGate = createAccessGate(config);
 
   const server = http.createServer(async (request, response) => {
     const url = new URL(request.url, "http://localhost");
@@ -198,6 +215,62 @@ function createAppServer(options = {}) {
       if (url.pathname === "/api/health") {
         if (request.method !== "GET") return sendJson(response, 405, { error: "method_not_allowed" });
         return sendJson(response, 200, { ok: true, service: "xinjian-intake", version });
+      }
+
+      if (url.pathname === "/api/auth/status") {
+        if (request.method !== "GET") return sendJson(response, 405, { error: "method_not_allowed" });
+        return sendJson(response, 200, {
+          required: accessGate.enabled,
+          authorized: accessGate.isAuthorized(request)
+        });
+      }
+
+      if (url.pathname === "/api/auth/verify") {
+        if (request.method !== "POST") return sendJson(response, 405, { error: "method_not_allowed" });
+        const body = await readBody(request);
+        try {
+          const verified = accessGate.verifyPasscode(request, body && body.accessCode);
+          await eventStore.record({ type: "access_verified", clientId: "anonymous" });
+          return sendJson(
+            response,
+            200,
+            { ok: true },
+            verified.cookieHeader ? { "set-cookie": verified.cookieHeader } : {}
+          );
+        } catch (authError) {
+          await eventStore.record({
+            type: "access_denied",
+            clientId: "anonymous",
+            meta: { status: authError.status || 401, errorCode: authError.code || "invalid_access_code" }
+          });
+          throw authError;
+        }
+      }
+
+      if (url.pathname === "/api/auth/logout") {
+        if (request.method !== "POST") return sendJson(response, 405, { error: "method_not_allowed" });
+        return sendJson(response, 200, { ok: true }, { "set-cookie": accessGate.clearCookieHeader() });
+      }
+
+      if (url.pathname === "/api/dashboard") {
+        if (request.method !== "GET") return sendJson(response, 405, { error: "method_not_allowed" });
+        verifyAdminAccess(request, config);
+        const dashboard = buildDashboard(eventStore.readAll(), config);
+        return sendJson(response, 200, dashboard);
+      }
+
+      if (accessGate.enabled && !accessGate.isAuthorized(request)) {
+        if (url.pathname.startsWith("/api/")) {
+          return sendJson(response, 401, { error: "access_code_required", message: "请先输入内测访问口令" });
+        }
+        if ((request.method === "GET" || request.method === "HEAD") && (url.pathname === "/" || url.pathname === "/index.html")) {
+          if (request.method === "HEAD") {
+            response.writeHead(200, { "cache-control": "no-store", "content-type": "text/html; charset=utf-8" });
+            return response.end();
+          }
+          return sendHtml(response, 200, accessGate.renderAccessGateHtml());
+        }
+        return sendJson(response, 401, { error: "access_code_required", message: "请先输入内测访问口令" });
       }
 
       if (url.pathname === "/api/config") {
@@ -217,13 +290,6 @@ function createAppServer(options = {}) {
         const items = body && Array.isArray(body.events) ? body.events : [body];
         const saved = await eventStore.recordClientEvents(clientId, items);
         return sendJson(response, 200, { ok: true, accepted: saved.length });
-      }
-
-      if (url.pathname === "/api/dashboard") {
-        if (request.method !== "GET") return sendJson(response, 405, { error: "method_not_allowed" });
-        verifyAdminAccess(request, config);
-        const dashboard = buildDashboard(eventStore.readAll(), config);
-        return sendJson(response, 200, dashboard);
       }
 
       if (url.pathname === "/api/memory") {
@@ -466,7 +532,7 @@ function createAppServer(options = {}) {
     }
   });
 
-  server.locals = { storage, eventStore, usageStore, memoryStore };
+  server.locals = { storage, eventStore, usageStore, memoryStore, accessGate };
   return server;
 }
 

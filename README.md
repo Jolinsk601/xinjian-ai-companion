@@ -2,7 +2,7 @@
 
 面向成年用户的 AI 角色剧情产品原型：创作者提供角色和章节剧情，用户阅读、和角色对话，通过解锁章节、应援创作者和会员付费。综合了 Zeta（角色广场与沉浸聊天）、猫箱（按章节付费）、星野（创作者分成与应援）的做法。
 
-项目交接、接口契约、已知风险和后续开发顺序请查看 [`HANDOFF.md`](HANDOFF.md)。
+项目交接、接口契约、已知风险请查看 [`HANDOFF.md`](HANDOFF.md)，封闭内测部署、备份恢复与种子用户邀请模板请查看 [`DEPLOY_BETA.md`](DEPLOY_BETA.md)。
 
 ## 怎么启动
 
@@ -18,10 +18,17 @@ npm start
 
 内测配置：<http://127.0.0.1:4173/api/config>
 
-如需修改监听地址、端口或配置管理员全局看板口令（默认监听 `127.0.0.1:4173`）：
+如需修改监听地址、端口或启用内测口令与管理员全局看板口令（默认监听 `127.0.0.1:4173`）：
 
 ```bash
-HOST=0.0.0.0 PORT=4180 ADMIN_ACCESS_CODE=your_admin_secret npm start
+HOST=0.0.0.0 PORT=4180 TEST_ACCESS_CODE=your_beta_code ADMIN_ACCESS_CODE=your_admin_secret npm start
+```
+
+备份与恢复服务端运行数据（`server/data/`）：
+
+```bash
+npm run backup
+npm run restore -- backups/<backup-dir>
 ```
 
 ## 功能
