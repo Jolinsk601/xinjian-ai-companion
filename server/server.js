@@ -2,11 +2,17 @@ const fs = require("node:fs");
 const http = require("node:http");
 const path = require("node:path");
 const { callProvider, publicProviders, validateConnection } = require("./src/providers");
-const { evaluateChapter } = require("./src/chapter-validation");
+const { SEED_CHAPTER_CHAR, evaluateChapter } = require("./src/chapter-validation");
+const { createStorage } = require("./src/storage");
+const { createEventStore } = require("./src/events");
+const { createUsageStore } = require("./src/usage");
 
 const projectRoot = path.resolve(__dirname, "..");
 const configPath = path.join(__dirname, "config.json");
 const packagePath = path.join(projectRoot, "package.json");
+
+const BLOCKED_STATIC_DIRS = new Set(["server", "tests", "node_modules", "deliverables"]);
+const BLOCKED_STATIC_FILES = new Set(["package.json", "package-lock.json", "HANDOFF.md", "README.md", "PACKAGE_MANIFEST.md"]);
 
 const mimeTypes = {
   ".css": "text/css; charset=utf-8",
@@ -69,6 +75,24 @@ function publicConfig(config) {
   };
 }
 
+function requireClientId(request) {
+  const clientId = String(request.headers["x-client-id"] || "").trim();
+  if (!/^[A-Za-z0-9_-]{8,80}$/.test(clientId)) {
+    throw Object.assign(new Error("客户端标识无效"), { status: 400, code: "invalid_client_id" });
+  }
+  return clientId;
+}
+
+function extractTokenCounts(usage) {
+  if (!usage || typeof usage !== "object") {
+    return { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
+  }
+  const promptTokens = Math.max(0, Number(usage.prompt_tokens) || 0);
+  const completionTokens = Math.max(0, Number(usage.completion_tokens) || 0);
+  const totalTokens = Math.max(0, Number(usage.total_tokens ?? (promptTokens + completionTokens)) || 0);
+  return { promptTokens, completionTokens, totalTokens };
+}
+
 function readBody(request, limit = 20000) {
   return new Promise((resolve, reject) => {
     let raw = "";
@@ -112,6 +136,14 @@ function safeStaticPath(urlPathname) {
   const requested = decoded === "/" ? "index.html" : decoded.replace(/^\/+/, "");
   const absolute = path.resolve(projectRoot, requested);
   if (absolute !== projectRoot && !absolute.startsWith(projectRoot + path.sep)) return null;
+
+  const relative = path.relative(projectRoot, absolute);
+  const segments = relative.split(path.sep).filter(Boolean);
+  if (!segments.length) return null;
+  if (segments.some(segment => segment.startsWith("."))) return null;
+  if (BLOCKED_STATIC_DIRS.has(segments[0])) return null;
+  if (segments.length === 1 && BLOCKED_STATIC_FILES.has(segments[0])) return null;
+
   return absolute;
 }
 
@@ -140,94 +172,207 @@ function createAppServer(options = {}) {
   const config = loadConfig(options.config);
   const version = readJson(packagePath).version;
   const fetchImpl = options.fetchImpl || fetch;
-  const dailyCounts = new Map();
+  const storage = createStorage({
+    dataDir: options.dataDir || config.dataDir || path.join(__dirname, "data"),
+    maxEvents: config.maxEvents,
+    maxEventBytes: config.maxEventBytes
+  });
+  const eventStore = createEventStore(storage);
+  const usageStore = createUsageStore(storage, {
+    maxCustomChaptersPerClient: config.maxCustomChaptersPerClient
+  });
 
-  return http.createServer(async (request, response) => {
+  const server = http.createServer(async (request, response) => {
     const url = new URL(request.url, "http://localhost");
 
     try {
-
-    if (url.pathname === "/api/health") {
-      if (request.method !== "GET") {
-        sendJson(response, 405, { error: "method_not_allowed" });
-        return;
+      if (url.pathname === "/api/health") {
+        if (request.method !== "GET") return sendJson(response, 405, { error: "method_not_allowed" });
+        return sendJson(response, 200, { ok: true, service: "xinjian-intake", version });
       }
-      sendJson(response, 200, { ok: true, service: "xinjian-intake", version });
-      return;
-    }
 
-    if (url.pathname === "/api/config") {
-      if (request.method !== "GET") {
-        sendJson(response, 405, { error: "method_not_allowed" });
-        return;
+      if (url.pathname === "/api/config") {
+        if (request.method !== "GET") return sendJson(response, 405, { error: "method_not_allowed" });
+        return sendJson(response, 200, publicConfig(config));
       }
-      sendJson(response, 200, publicConfig(config));
-      return;
-    }
 
-    if (url.pathname === "/api/providers") {
-      if (request.method !== "GET") return sendJson(response, 405, { error: "method_not_allowed" });
-      return sendJson(response, 200, { providers: publicProviders() });
-    }
+      if (url.pathname === "/api/providers") {
+        if (request.method !== "GET") return sendJson(response, 405, { error: "method_not_allowed" });
+        return sendJson(response, 200, { providers: publicProviders() });
+      }
 
-    if (url.pathname === "/api/chapter/complete") {
-      if (request.method !== "POST") return sendJson(response, 405, { error: "method_not_allowed" });
-      const clientId = String(request.headers["x-client-id"] || "");
-      if (!/^[A-Za-z0-9_-]{8,80}$/.test(clientId)) return sendJson(response, 400, { error: "invalid_client_id" });
-      const body = await readBody(request);
-      return sendJson(response, 200, evaluateChapter(body, config));
-    }
-
-    if (url.pathname === "/api/provider/test" || url.pathname === "/api/chat") {
-      if (request.method !== "POST") return sendJson(response, 405, { error: "method_not_allowed" });
-      const body = await readBody(request);
-      const connection = validateConnection(body);
-      const isTest = url.pathname === "/api/provider/test";
-      const messages = isTest
-        ? [{ role: "user", content: "请只回复：连接成功" }]
-        : validateMessages(body.messages);
-
-      if (!isTest) {
-        const lastUser = [...messages].reverse().find(message => message.role === "user");
-        const crisisWords = ["自杀", "不想活", "想死", "轻生", "自残", "结束生命", "活着没意思"];
-        if (lastUser && crisisWords.some(word => lastUser.content.includes(word))) {
-          return sendJson(response, 422, { error: "crisis_blocked", message: "该消息需要显示危机支持信息" });
+      if (url.pathname === "/api/custom-chapters") {
+        const clientId = requireClientId(request);
+        if (request.method === "GET") {
+          return sendJson(response, 200, { chapters: usageStore.listCustomChapters(clientId) });
         }
-        const clientId = String(request.headers["x-client-id"] || "");
-        if (!/^[A-Za-z0-9_-]{8,80}$/.test(clientId)) return sendJson(response, 400, { error: "invalid_client_id" });
-        const day = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai" }).format(new Date());
-        const key = `${day}:${clientId}`;
-        const used = dailyCounts.get(key) || 0;
-        if (used >= config.dailyRequestLimit) return sendJson(response, 429, { error: "daily_limit_reached", limit: config.dailyRequestLimit });
-        dailyCounts.set(key, used + 1);
+        if (request.method === "POST") {
+          const body = await readBody(request);
+          const chapter = await usageStore.upsertCustomChapter(clientId, body);
+          await eventStore.record({
+            type: "custom_chapter_upsert",
+            clientId,
+            meta: {
+              chapterId: chapter.chapterId,
+              charId: chapter.charId,
+              no: chapter.no,
+              price: chapter.price,
+              keywordCount: chapter.goal.keywords.length
+            }
+          });
+          return sendJson(response, 200, { ok: true, chapter });
+        }
+        return sendJson(response, 405, { error: "method_not_allowed" });
       }
 
-      const result = await callProvider({
-        ...connection,
-        messages,
-        maxTokens: isTest ? 16 : config.maxOutputTokens,
-        fetchImpl
-      });
-      return sendJson(response, 200, {
-        ok: true,
-        provider: connection.provider.id,
-        model: connection.model,
-        text: result.text,
-        usage: result.usage
-      });
-    }
+      if (url.pathname === "/api/chapter/completions") {
+        if (request.method !== "GET") return sendJson(response, 405, { error: "method_not_allowed" });
+        const clientId = requireClientId(request);
+        return sendJson(response, 200, { completions: usageStore.getChapterCompletions(clientId) });
+      }
 
-    if (url.pathname.startsWith("/api/")) {
-      sendJson(response, 404, { error: "api_not_found" });
-      return;
-    }
+      if (url.pathname === "/api/chapter/complete") {
+        if (request.method !== "POST") return sendJson(response, 405, { error: "method_not_allowed" });
+        const clientId = requireClientId(request);
+        const body = await readBody(request);
+        const chapterId = String(body && body.chapterId || "").trim();
+        const customChapter = usageStore.getCustomChapter(clientId, chapterId);
+        const evaluation = evaluateChapter(
+          { ...body, chapterId },
+          config,
+          customChapter && customChapter.goal ? customChapter.goal.keywords : null
+        );
+        const charId = SEED_CHAPTER_CHAR[chapterId] || (customChapter && customChapter.charId) || "";
+        if (evaluation.eligible) {
+          await usageStore.recordChapterCompletion(clientId, chapterId, evaluation, { charId });
+        }
+        await eventStore.record({
+          type: "chapter_complete",
+          clientId,
+          meta: {
+            chapterId,
+            charId,
+            eligible: evaluation.eligible,
+            readMet: evaluation.readMet,
+            goalMet: evaluation.goalMet,
+            validTurns: evaluation.validTurns,
+            readSeconds: evaluation.readSeconds
+          }
+        });
+        return sendJson(response, 200, evaluation);
+      }
 
-    serveStatic(request, response, url);
+      if (url.pathname === "/api/provider/test" || url.pathname === "/api/chat") {
+        if (request.method !== "POST") return sendJson(response, 405, { error: "method_not_allowed" });
+        const body = await readBody(request);
+        const connection = validateConnection(body);
+        const isTest = url.pathname === "/api/provider/test";
+        const messages = isTest
+          ? [{ role: "user", content: "请只回复：连接成功" }]
+          : validateMessages(body.messages);
+        const rawClientId = String(request.headers["x-client-id"] || "").trim();
+        const clientId = isTest
+          ? (/^[A-Za-z0-9_-]{8,80}$/.test(rawClientId) ? rawClientId : "anonymous")
+          : requireClientId(request);
+        const charId = String(body && body.charId || "").trim().slice(0, 80);
+
+        let quota = null;
+        if (!isTest) {
+          const lastUser = [...messages].reverse().find(message => message.role === "user");
+          const crisisWords = ["自杀", "不想活", "想死", "轻生", "自残", "结束生命", "活着没意思"];
+          if (lastUser && crisisWords.some(word => lastUser.content.includes(word))) {
+            await eventStore.record({
+              type: "crisis_blocked",
+              clientId,
+              meta: { charId, source: "server" }
+            });
+            return sendJson(response, 422, { error: "crisis_blocked", message: "该消息需要显示危机支持信息" });
+          }
+
+          quota = await usageStore.consumeDailyQuota(clientId, config.dailyRequestLimit);
+          if (!quota.allowed) {
+            await eventStore.record({
+              type: "chat_rate_limited",
+              clientId,
+              day: quota.day,
+              meta: {
+                charId,
+                provider: connection.provider.id,
+                model: connection.model,
+                ok: false,
+                status: 429,
+                errorCode: "daily_limit_reached"
+              }
+            });
+            return sendJson(response, 429, { error: "daily_limit_reached", limit: config.dailyRequestLimit });
+          }
+        }
+
+        const startedAt = Date.now();
+        try {
+          const result = await callProvider({
+            ...connection,
+            messages,
+            maxTokens: isTest ? 16 : config.maxOutputTokens,
+            fetchImpl
+          });
+          const tokenCounts = extractTokenCounts(result.usage);
+          await eventStore.record({
+            type: isTest ? "provider_test" : "chat_request",
+            clientId,
+            ...(quota ? { day: quota.day } : {}),
+            meta: {
+              ...(charId ? { charId } : {}),
+              provider: connection.provider.id,
+              model: connection.model,
+              ok: true,
+              status: 200,
+              latencyMs: Date.now() - startedAt,
+              ...tokenCounts
+            }
+          });
+          return sendJson(response, 200, {
+            ok: true,
+            provider: connection.provider.id,
+            model: connection.model,
+            text: result.text,
+            usage: result.usage
+          });
+        } catch (providerError) {
+          await eventStore.record({
+            type: isTest ? "provider_test" : "chat_request",
+            clientId,
+            ...(quota ? { day: quota.day } : {}),
+            meta: {
+              ...(charId ? { charId } : {}),
+              provider: connection.provider.id,
+              model: connection.model,
+              ok: false,
+              status: providerError.status || 502,
+              errorCode: providerError.code || "provider_error",
+              latencyMs: Date.now() - startedAt
+            }
+          });
+          throw providerError;
+        }
+      }
+
+      if (url.pathname.startsWith("/api/")) {
+        return sendJson(response, 404, { error: "api_not_found" });
+      }
+
+      return serveStatic(request, response, url);
     } catch (error) {
       const status = error.status || 500;
-      sendJson(response, status, { error: error.code || "internal_error", message: status >= 500 && !error.code ? "服务暂时不可用" : error.message });
+      return sendJson(response, status, {
+        error: error.code || "internal_error",
+        message: status >= 500 && !error.code ? "服务暂时不可用" : error.message
+      });
     }
   });
+
+  server.locals = { storage, eventStore, usageStore };
+  return server;
 }
 
 if (require.main === module) {

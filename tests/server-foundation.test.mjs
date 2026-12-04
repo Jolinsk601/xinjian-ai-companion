@@ -1,21 +1,26 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 
 const require = createRequire(import.meta.url);
 const { createAppServer, loadConfig } = require("../server/server.js");
 
-async function withServer(run) {
-  const server = createAppServer({ config: { port: 0 } });
+async function withServer(run, extraOptions = {}) {
+  const dataDir = mkdtempSync(join(tmpdir(), "xinjian-srv-"));
+  const server = createAppServer({ config: { port: 0 }, dataDir, ...extraOptions });
   await new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", resolve);
   });
   const { port } = server.address();
   try {
-    await run(`http://127.0.0.1:${port}`);
+    await run(`http://127.0.0.1:${port}`, { dataDir, server });
   } finally {
     await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+    rmSync(dataDir, { recursive: true, force: true });
   }
 }
 
@@ -87,11 +92,8 @@ test("connection test normalizes a provider response without exposing the key", 
       headers: { "content-type": "application/json" }
     });
   };
-  const server = createAppServer({ config: { port: 0 }, fetchImpl });
-  await new Promise((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
-  const { port } = server.address();
-  try {
-    const response = await fetch(`http://127.0.0.1:${port}/api/provider/test`, {
+  await withServer(async baseUrl => {
+    const response = await fetch(`${baseUrl}/api/provider/test`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ provider: "deepseek", model: "deepseek-chat", apiKey: "sk-test-secret" })
@@ -100,9 +102,7 @@ test("connection test normalizes a provider response without exposing the key", 
     assert.equal(response.status, 200);
     assert.equal(body.text, "连接成功");
     assert.equal(JSON.stringify(body).includes("sk-test-secret"), false);
-  } finally {
-    await new Promise(resolve => server.close(resolve));
-  }
+  }, { fetchImpl });
 });
 
 test("chapter completion enforces reading plus goal or valid-turn threshold", async () => {
@@ -163,11 +163,8 @@ test("siliconflow preset routes to its fixed endpoint without exposing apiKey", 
       usage: { prompt_tokens: 4, completion_tokens: 2, total_tokens: 6 }
     }), { status: 200, headers: { "content-type": "application/json" } });
   };
-  const server = createAppServer({ config: { port: 0 }, fetchImpl });
-  await new Promise((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
-  const { port } = server.address();
-  try {
-    const response = await fetch(`http://127.0.0.1:${port}/api/provider/test`, {
+  await withServer(async baseUrl => {
+    const response = await fetch(`${baseUrl}/api/provider/test`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ provider: "siliconflow", model: "deepseek-ai/DeepSeek-V3", apiKey: "sk-sf-secret" })
@@ -177,7 +174,14 @@ test("siliconflow preset routes to its fixed endpoint without exposing apiKey", 
     assert.equal(calledUrl, "https://api.siliconflow.cn/v1/chat/completions");
     assert.equal(body.provider, "siliconflow");
     assert.equal(JSON.stringify(body).includes("sk-sf-secret"), false);
-  } finally {
-    await new Promise(resolve => server.close(resolve));
-  }
+  }, { fetchImpl });
+});
+
+test("static file serving blocks server internals, data files and dotfiles", async () => {
+  await withServer(async baseUrl => {
+    for (const blocked of ["/server/config.json", "/server/data/events.jsonl", "/.gitignore", "/package.json", "/HANDOFF.md"]) {
+      const response = await fetch(`${baseUrl}${blocked}`);
+      assert.equal(response.status, 404, `expected 404 for ${blocked}`);
+    }
+  });
 });

@@ -9,5 +9,8 @@
   "maxOutputTokens": 300,
   "historyTurns": 8,
   "freeMemorySlots": 5,
-  "memberMemorySlots": 25
+  "memberMemorySlots": 25,
+  "maxEvents": 20000,
+  "maxEventBytes": 5242880,
+  "maxCustomChaptersPerClient": 50
 }

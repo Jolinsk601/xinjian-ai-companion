@@ -206,3 +206,38 @@ test("demo turn limit and memory slots follow RuntimeConfig values", async () =>
   assert.match(result.memoryHtml, /容量：4\/4，开通会员可扩容到 18 条/);
   assert.match(result.chatHtml, /3 轮演示已结束/);
 });
+
+test("creator studio exposes custom chapter goal inputs and normalizes local custom goals", async () => {
+  const context = await createPrototype();
+  const result = vm.runInContext(`
+    (() => {
+      const studioHtml = Views.studio([], {});
+      const chapter = Store.addChapter({
+        id: "u1-2",
+        charId: "lin",
+        no: 4,
+        title: "雨停之后",
+        price: 20,
+        summary: "雨停后送别",
+        goal: Store.parseGoal("回应林晏借伞的提议", "借伞，不用了, 一起走"),
+        scenes: [{ who: "char", text: "伞给你。" }]
+      });
+      Store.recordChapterTurn(chapter, "那我们一起走吧");
+      Store.applyServerCompletions({
+        "u1-2": { eligible: true, readMet: true, goalMet: true, validTurns: 1, readSeconds: 45, completedAt: 12345 }
+      });
+      return {
+        studioHtml,
+        goal: chapter.goal,
+        goalMet: Store.progress("u1-2").goalMet,
+        completed: Store.state.completed["u1-2"]
+      };
+    })()
+  `, context);
+
+  assert.match(result.studioHtml, /name="goalPrompt"/);
+  assert.match(result.studioHtml, /name="goalKeywords"/);
+  assert.deepEqual(JSON.parse(JSON.stringify(result.goal)), { prompt: "回应林晏借伞的提议", keywords: ["借伞", "不用了", "一起走"] });
+  assert.equal(result.goalMet, true);
+  assert.equal(result.completed, true);
+});

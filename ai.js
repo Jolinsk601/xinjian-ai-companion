@@ -101,7 +101,7 @@ const AI = {
     const response = await fetch("/api/chat", {
       method: "POST",
       headers: { "content-type": "application/json", "x-client-id": Store.state.clientId },
-      body: JSON.stringify({ ...connection, messages })
+      body: JSON.stringify({ ...connection, charId: char.id, messages })
     });
     const body = await response.json().catch(() => ({}));
     if (!response.ok) {

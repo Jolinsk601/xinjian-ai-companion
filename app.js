@@ -127,9 +127,49 @@ const App = {
     if (location.hash.startsWith("#/chat/" + charId)) { this.route(); const i = $("#chatInput"); if (i) i.focus(); }
   },
 
+  async syncCustomChapter(chapter) {
+    if (!chapter || SEED.chapters.some(item => item.id === chapter.id)) return;
+    try {
+      await fetch("/api/custom-chapters", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-client-id": Store.state.clientId },
+        body: JSON.stringify({
+          chapterId: chapter.id,
+          charId: chapter.charId,
+          no: chapter.no,
+          title: chapter.title,
+          price: chapter.price,
+          goal: Store.parseGoal(chapter.goal && chapter.goal.prompt, chapter.goal && chapter.goal.keywords)
+        })
+      });
+    } catch (error) { /* 离线或本机模式时保留本地目标，后续验证时自动补同步 */ }
+  },
+
+  async syncAllCustomChapters() {
+    const list = Store.state.customChapters || [];
+    for (const chapter of list) {
+      await this.syncCustomChapter(chapter);
+    }
+  },
+
+  async syncChapterCompletions() {
+    try {
+      const response = await fetch("/api/chapter/completions", {
+        cache: "no-store",
+        headers: { "x-client-id": Store.state.clientId }
+      });
+      if (!response.ok) return;
+      const body = await response.json();
+      if (body && body.completions) Store.applyServerCompletions(body.completions);
+    } catch (error) { /* 离线时保持本地达标进度 */ }
+  },
+
   async verifyChapter(chapter) {
     const progress = Store.progress(chapter.id);
     try {
+      if (!SEED.chapters.some(item => item.id === chapter.id)) {
+        await this.syncCustomChapter(chapter);
+      }
       const response = await fetch("/api/chapter/complete", {
         method: "POST",
         headers: { "content-type": "application/json", "x-client-id": Store.state.clientId },
@@ -277,7 +317,17 @@ const App = {
           color: palette[Math.floor(Math.random() * palette.length)], demo: [], fallback: ["嗯，我在听。", "然后呢？", "原来是这样。"] };
         if (!c.tags.length) c.tags = ["原创"];
         Store.addCharacter(c);
-        Store.addChapter({ id: c.id + "-1", charId: c.id, no: 1, title: "初次见面", price: 0, summary: "用户第一次见到" + c.name + "。", scenes: [{ who: "char", text: c.greeting }] });
+        const firstChapter = Store.addChapter({
+          id: c.id + "-1",
+          charId: c.id,
+          no: 1,
+          title: "初次见面",
+          price: 0,
+          summary: "用户第一次见到" + c.name + "。",
+          goal: Store.parseGoal(d.goalPrompt, d.goalKeywords),
+          scenes: [{ who: "char", text: c.greeting }]
+        });
+        this.syncCustomChapter(firstChapter);
         this.toast("角色已发布"); location.hash = "#/character/" + c.id;
       }
       if (act === "new-chapter") {
@@ -286,7 +336,17 @@ const App = {
           const m = s.match(/^角色[:：](.*)$/); return m ? { who: "char", text: m[1].trim() } : { who: "narration", text: s };
         });
         const no = Store.chapters(c.id).length + 1;
-        Store.addChapter({ id: c.id + "-" + Date.now(), charId: c.id, no, title: d.title.trim(), price: Math.max(0, +d.price || 0), summary: d.summary.trim(), scenes });
+        const created = Store.addChapter({
+          id: c.id + "-" + Date.now(),
+          charId: c.id,
+          no,
+          title: d.title.trim(),
+          price: Math.max(0, +d.price || 0),
+          summary: d.summary.trim(),
+          goal: Store.parseGoal(d.goalPrompt, d.goalKeywords),
+          scenes
+        });
+        this.syncCustomChapter(created);
         this.toast("第 " + no + " 章已发布"); location.hash = "#/character/" + c.id;
       }
     });
@@ -300,7 +360,12 @@ const App = {
   async start() {
     Store.load();
     this.bind();
-    await Promise.all([RuntimeConfig.load(), AI.loadProviders()]);
+    await Promise.all([
+      RuntimeConfig.load(),
+      AI.loadProviders(),
+      this.syncAllCustomChapters(),
+      this.syncChapterCompletions()
+    ]);
     this.route();
   }
 };

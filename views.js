@@ -240,6 +240,8 @@ const Views = {
         <label>标签（用逗号分隔）</label><input class="field" name="tags" placeholder="治愈,都市">
         <label>人设（会作为 AI 的系统提示词）</label><textarea class="field" name="persona" required placeholder="你是……，性格……，说话风格……"></textarea>
         <label>开场白</label><input class="field" name="greeting" required>
+        <label>首章互动目标提示（展示给读者）</label><input class="field" name="goalPrompt" required maxlength="60" value="向 TA 打个招呼，聊聊你今天的状态">
+        <label>首章目标关键词（用逗号分隔）</label><input class="field" name="goalKeywords" required maxlength="120" value="你好,初次见面,今天,名字,聊聊">
         <button class="btn block" type="submit" style="margin-top:12px">发布角色</button>
       </form>
       ${myChars.length ? `
@@ -249,6 +251,8 @@ const Views = {
         <label>章节标题</label><input class="field" name="title" required maxlength="20">
         <label>价格（金币，0 为免费）</label><input class="field" name="price" type="number" min="0" value="30">
         <label>剧情摘要（AI 会据此进入这一幕）</label><input class="field" name="summary" required>
+        <label>章末互动目标提示（展示给读者）</label><input class="field" name="goalPrompt" required maxlength="60" placeholder="例如：回应 TA 的提议并说出你的决定">
+        <label>目标关键词（用逗号分隔，命中任一或完成有效轮次即达标）</label><input class="field" name="goalKeywords" required maxlength="120" placeholder="例如：好呀,一起,答应,出发">
         <label>正文（每行一段；以“角色：”开头的行是角色台词，其余为旁白）</label>
         <textarea class="field" name="body" required placeholder="夜色渐深……&#10;角色：你来了。"></textarea>
         <button class="btn block" type="submit" style="margin-top:12px">发布章节</button>

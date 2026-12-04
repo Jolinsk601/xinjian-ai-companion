@@ -46,6 +46,9 @@ const Store = {
       this.state.demoTurns = this.state.demoTurns || {};
       this.state.chapterProgress = this.state.chapterProgress || {};
       this.state.clientId = this.state.clientId || this.defaults().clientId;
+      this.state.customChapters = (this.state.customChapters || []).map(ch => Object.assign({}, ch, {
+        goal: this.parseGoal(ch.goal && ch.goal.prompt, ch.goal && ch.goal.keywords)
+      }));
     } catch (e) {
       this.state = this.defaults();
     }
@@ -220,6 +223,45 @@ const Store = {
     return { chapterCoins, supportCoins, unlocks, supporters, share, rmb: share / 10 }; // 10 金币 = 1 元
   },
 
+  parseGoal(prompt, rawKeywords) {
+    const cleanPrompt = String(prompt || "").trim().slice(0, 80) || "与角色完成本章有效互动";
+    const list = Array.isArray(rawKeywords) ? rawKeywords : String(rawKeywords || "").split(/[,，、\n]/);
+    const keywords = [];
+    list.forEach(item => {
+      const value = String(item || "").trim().slice(0, 24);
+      if (value && !keywords.includes(value) && keywords.length < 20) keywords.push(value);
+    });
+    if (!keywords.length) keywords.push("你好", "继续", "一起");
+    return { prompt: cleanPrompt, keywords };
+  },
+
+  applyServerCompletions(completions = {}) {
+    if (!completions || typeof completions !== "object") return;
+    let changed = false;
+    Object.entries(completions).forEach(([chapterId, item]) => {
+      if (!item || !item.eligible) return;
+      const progress = this.progress(chapterId);
+      Object.assign(progress, {
+        eligible: true,
+        readMet: Boolean(item.readMet),
+        goalMet: Boolean(item.goalMet),
+        validTurns: Math.max(progress.validTurns || 0, Number(item.validTurns) || 0),
+        readSeconds: Math.max(progress.readSeconds || 0, Number(item.readSeconds) || 0),
+        completedAt: item.completedAt || progress.completedAt || Date.now()
+      });
+      if (!this.state.completed[chapterId]) {
+        this.state.completed[chapterId] = true;
+      }
+      changed = true;
+    });
+    if (changed) this.save();
+  },
+
   addCharacter(c) { this.state.customCharacters.push(c); this.track("creator_publish_character", { charId: c.id }); },
-  addChapter(ch) { this.state.customChapters.push(ch); this.track("creator_publish_chapter", { chapterId: ch.id }); }
+  addChapter(ch) {
+    const normalized = Object.assign({}, ch, { goal: this.parseGoal(ch.goal && ch.goal.prompt, ch.goal && ch.goal.keywords) });
+    this.state.customChapters.push(normalized);
+    this.track("creator_publish_chapter", { chapterId: normalized.id });
+    return normalized;
+  }
 };

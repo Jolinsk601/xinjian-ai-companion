@@ -19,16 +19,16 @@
 - 每角色可配置本地演示轮数（默认 5 轮）；
 - 45 秒有效阅读；
 - 章节关键词目标和有效对话判定；
-- 服务端章节完成判定；
+- 服务端章节完成判定与自定义章节目标（按 `clientId + chapterId` 隔离持久化）；
 - 下一章前置守卫；
-- 17 项自动化测试。
+- 服务端 JSONL/JSON 原子持久化（`events.jsonl`、`usage.json`、`custom-chapters.json`）、`.bak` 损坏恢复与严格脱敏；
+- 22 项自动化测试。
 
 当前最重要的下一步不是继续加页面，而是：
 
-1. 服务端 JSONL 数据持久化；
-2. 服务端事件与漏斗看板；
-3. 服务端记忆 CRUD 和删除验证；
-4. 测试访问口令、备份和真机冒烟。
+1. 服务端事件上报接口与管理员漏斗看板（`POST /api/events`、`GET /api/dashboard`）；
+2. 服务端记忆 CRUD 和删除验证；
+3. 测试访问口令、备份和真机冒烟。
 
 ## 1. 产品与冻结范围
 
@@ -91,7 +91,7 @@ npm run check
 
 当前证据：
 
-- 17 项 Node 自动化测试通过；
+- 22 项 Node 自动化测试通过；
 - 所有 JavaScript 文件通过 `node --check`；
 - 浏览器已验证 45 秒阅读计时；
 - 未达标时下一章被阻止；
@@ -118,12 +118,17 @@ npm run check
 │   ├── server.js             # HTTP 服务和 API 路由
 │   ├── config.json           # 冻结参数
 │   ├── .env.example          # 环境变量模板（HOST、PORT、TEST_ACCESS_CODE，纯 BYOK 不含平台 Key）
+│   ├── data/                     # Git 忽略运行数据（events.jsonl / usage.json / custom-chapters.json）
 │   └── src/
-│       ├── providers.js      # 供应商白名单、请求适配和错误归一化
-│       └── chapter-validation.js # 服务端章节目标和有效解锁计算
+│       ├── providers.js          # 供应商白名单、请求适配和错误归一化
+│       ├── chapter-validation.js # 服务端章节目标和有效解锁计算
+│       ├── storage.js            # 单进程写队列、.tmp 原子替换、.bak 损坏恢复与容量裁剪
+│       ├── events.js             # 双重脱敏事件记录与原始事件零误差复算
+│       └── usage.js              # 每日 BYOK 配额、章节达标与自定义章节目标持久化
 └── tests/
     ├── prototype-regressions.test.mjs
-    └── server-foundation.test.mjs
+    ├── server-foundation.test.mjs
+    └── persistence-stage1.test.mjs
 ```
 
 脚本加载顺序不可随意调整：
@@ -156,7 +161,7 @@ data.js → config.js → valid.js → store.js → ai.js → views.js → app.j
 - 浏览器不再直连模型供应商；
 - 服务端不记录 Key；
 - 真实模型失败时明确失败，不静默伪装成演示回复；
-- 每个 `clientId` 每个上海自然日最多 40 次真实请求（当前仅内存计数）。
+- 每个 `clientId` 每个上海自然日最多 40 次真实请求（已落盘持久化于 `server/data/usage.json`，重启后自动恢复）。
 
 ### 4.3 有效章节闭环
 
@@ -242,6 +247,14 @@ Content-Type: application/json
 }
 ```
 
+### `GET /api/chapter/completions`
+
+需要请求头 `X-Client-Id`，返回当前客户端已达标的章节状态映射。
+
+### `GET /api/custom-chapters` 与 `POST /api/custom-chapters`
+
+需要请求头 `X-Client-Id`，按 `clientId + chapterId` 隔离持久化创作者自定义章节的互动目标提示与关键词（禁止覆盖 7 个预置章节）。
+
 ## 6. 状态与隐私边界
 
 ### 浏览器持久状态
@@ -271,40 +284,38 @@ Content-Type: application/json
 
 ### 当前服务器状态
 
-目前没有服务端持久化数据。BYOK 每日请求计数存于 Node 进程内存，重启会清零。
+服务端持久状态位于 `server/data/`（Git 忽略，静态文件服务已显式拦截 `/server/` 与隐藏文件访问）：
+
+- `events.jsonl`：单行 JSON 事件流（含请求耗时、Token、状态码、章节校验结果，严格剔除 API Key、聊天原文、危机原文、`userTurns` 和记忆正文；支持行数与体积自动裁剪）；
+- `usage.json`：按上海自然日持久化的 BYOK 请求计数与各 `clientId` 的章节完成快照（写前备份 `.bak`，损坏时自动隔离 `.corrupt.*` 并回退恢复）；
+- `custom-chapters.json`：按 `clientId + chapterId` 绑定的创作者自定义章节目标关键词。
 
 ## 7. 明确缺口与风险
 
 ### P0：进入 10–20 人封闭内测前必须完成
 
-1. **服务端持久化缺失**：请求额度、事件、章节完成和模型指标尚未落盘；服务重启后额度清零。
+1. **事件和漏斗尚未汇总展示**：服务端已持久化 API 侧事件，但前端行为上报（`POST /api/events`）和管理员全局漏斗看板（`GET /api/dashboard`）待阶段 B 接入。
 
-2. **事件和漏斗仍是本机数据**：无法汇总多名测试用户的阅读、聊天、达标和模拟解锁漏斗。
+2. **记忆仍只在 localStorage**：没有服务端查看、编辑、软删除、审计和“删除后不再召回”测试。
 
-3. **记忆仍只在 localStorage**：没有服务端查看、编辑、软删除、审计和“删除后不再召回”测试。
+3. **没有测试访问控制**：任何能访问服务地址的人都能打开页面；需要测试口令或邀请令牌。
 
-4. **没有测试访问控制**：任何能访问服务地址的人都能打开页面；需要测试口令或邀请令牌。
+4. **服务端判定仍可被技术用户伪造**：服务端重新计算规则，但 `readSeconds` 和 `userTurns` 仍由客户端上报。薄服务内测可接受，但必须在文档中承认，不可当作正式计费依据。
 
-5. **自定义章节目标不可完成**：创作者可发布自定义章节，但 `server/src/chapter-validation.js` 只包含 7 个预置章节目标。必须把章节目标统一为服务端可读取的数据源，并给创作者表单增加目标字段。
-
-6. **服务端判定仍可被技术用户伪造**：服务端重新计算规则，但 `readSeconds` 和 `userTurns` 仍由客户端上报。薄服务内测可接受，但必须在文档中承认，不可当作正式计费依据。
-
-7. **真实供应商尚未使用真实 Key 完整冒烟**：适配层通过 mock 测试；需要 DeepSeek、OpenAI 和 SiliconFlow 各验证一次。
+5. **真实供应商尚未使用真实 Key 完整冒烟**：适配层通过 mock 测试；需要 DeepSeek、OpenAI 和 SiliconFlow 各验证一次。
 
 ### P1：强烈建议内测前完成
 
-- 事件 JSONL 原子写入、容量限制和脱敏；
-- 管理员漏斗、有效解锁、错误率和 Token 看板；
-- 请求限制持久化；
+- 管理员漏斗、有效解锁、错误率和 Token 看板（阶段 B）；
 - 备份和恢复脚本；
 - 输出安全检查；
 - iOS Safari、微信浏览器、Android Chrome 真机冒烟；
-- 断网、模型超时、错误 Key 和服务重启测试；
+- 断网、模型超时、错误 Key 测试；
 - 隐私、BYOK 费用和模拟资产说明。
 
 ## 8. 推荐下一步执行顺序
 
-### 阶段 A：JSONL 数据层（最高优先级）
+### 阶段 A：JSONL 数据层（已完成）
 
 建议新增：
 
@@ -370,7 +381,7 @@ server/data/usage.json
 - 测试口令阻止未授权访问；
 - DeepSeek、OpenAI 和 SiliconFlow 各通过真实调用；
 - iOS Safari、微信内浏览器、Android Chrome 各通过一次；
-- 17 项现有测试持续通过，并补充存储/事件/记忆测试。
+- 22 项现有测试持续通过，并补充前端事件上报/漏斗看板/记忆测试。
 
 ## 10. Git 历史与恢复点
 
