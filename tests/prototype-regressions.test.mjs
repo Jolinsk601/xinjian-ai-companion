@@ -241,3 +241,24 @@ test("creator studio exposes custom chapter goal inputs and normalizes local cus
   assert.equal(result.goalMet, true);
   assert.equal(result.completed, true);
 });
+
+test("enriched seed chapters, multi-memory extraction, next-chapter shortcut and hidden admin entry work", async () => {
+  const context = await createPrototype();
+  const result = vm.runInContext(`
+    (() => {
+      const minChars = Math.min(...SEED.chapters.map(ch => ch.scenes.map(s => s.text).join("").length));
+      const extracted = AI.extractMemories("我叫阿雪，我超喜欢喝燕麦拿铁，今天加班好累");
+      const ch1 = Store.chapter("lin-1");
+      Store.startChapter(ch1);
+      Store.markChapterEligible(ch1, { eligible: true, readMet: true, goalMet: true, validTurns: 1, readSeconds: 45 });
+      const chatHtml = Views.chat(["lin"]);
+      const userDashboardHtml = Views.dashboard();
+      return { minChars, extracted, chatHtml, userDashboardHtml };
+    })()
+  `, context);
+
+  assert.equal(result.minChars >= 240, true);
+  assert.deepEqual(JSON.parse(JSON.stringify(result.extracted)), ["我叫阿雪", "我超喜欢喝燕麦拿铁"]);
+  assert.match(result.chatHtml, /解锁下一章 →/);
+  assert.doesNotMatch(result.userDashboardHtml, /#\/admin|全局内测验证看板/);
+});

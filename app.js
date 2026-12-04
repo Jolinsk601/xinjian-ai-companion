@@ -1,7 +1,39 @@
 // 路由、交互与启动
 const $ = s => document.querySelector(s);
 
+const CLIENT_REPORTABLE_EVENTS = new Set([
+  "visit", "age_confirm", "character_view", "chapter_read_start", "chapter_read_met",
+  "chat_enter", "demo_chat_turn", "byok_saved", "byok_cleared", "unlock", "chapter_unlock",
+  "support", "creator_support", "subscribe", "unsubscribe", "recharge",
+  "memory_add", "memory_edit", "memory_delete", "crisis_shown", "time_reminder",
+  "creator_publish_character", "creator_publish_chapter"
+]);
+
 const App = {
+  adminCode: "",
+  adminDashboard: null,
+
+  postEvent(entry) {
+    if (!entry || !CLIENT_REPORTABLE_EVENTS.has(entry.type)) return;
+    fetch("/api/events", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-client-id": Store.state.clientId },
+      body: JSON.stringify(entry)
+    }).catch(() => {});
+  },
+
+  async loadAdminDashboard(code) {
+    const response = await fetch("/api/dashboard", {
+      cache: "no-store",
+      headers: { "x-admin-code": code }
+    });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(body.message || "无法加载全局看板");
+    this.adminCode = code;
+    this.adminDashboard = body;
+    return body;
+  },
+
   route() {
     const openModal = $("#modal");
     if (openModal && !openModal.classList.contains("hidden")) this.closeModal();
@@ -12,11 +44,23 @@ const App = {
     const name = parts[0] || "home";
     const view = $("#view");
 
-    if (!Store.state.ageOk) { view.innerHTML = Views.ageGate(); this.chrome("none"); return; }
+    if (!Store.state.ageOk && name !== "admin") { view.innerHTML = Views.ageGate(); this.chrome("none"); return; }
     const fn = Views[name] || Views.home;
     view.innerHTML = fn.call(Views, parts.slice(1), query);
     this.chrome(name);
     window.scrollTo(0, 0);
+    if (this._lastRouteTrack !== hash) {
+      this._lastRouteTrack = hash;
+      if (name === "character" && Store.character(parts[1])) {
+        const targetChar = Store.character(parts[1]);
+        Store.track("character_view", { charId: targetChar.id, creatorId: targetChar.creatorId });
+      } else if (name === "chapter" && Store.chapter(parts[1]) && Store.isUnlocked(Store.chapter(parts[1]))) {
+        const targetChapter = Store.chapter(parts[1]);
+        Store.track("chapter_read_start", { chapterId: targetChapter.id, charId: targetChapter.charId, no: targetChapter.no });
+      } else if (name === "chat" && Store.character(parts[1])) {
+        Store.track("chat_enter", { charId: parts[1], chapterId: Store.state.currentChapter[parts[1]] || "" });
+      }
+    }
     if (name === "chat") {
       this.scrollChat();
       this.maybePromptDemo(parts[1]);
@@ -43,11 +87,19 @@ const App = {
     if (!match) return;
     const ch = Store.chapter(match[1]);
     if (!ch || !Store.isUnlocked(ch)) return;
+    const progress = Store.progress(ch.id);
+    const wasReady = progress.readSeconds >= RuntimeConfig.values.minReadSeconds;
     const seconds = Store.addReadSecond(ch.id);
     const minRead = RuntimeConfig.values.minReadSeconds;
+    if (!wasReady && seconds >= minRead && !progress.readMetReported) {
+      progress.readMetReported = true;
+      Store.track("chapter_read_met", { chapterId: ch.id, charId: ch.charId, readSeconds: seconds });
+    }
     const label = $("#readProgress");
+    const bar = $("#readBarFill");
     const button = $("#enterChapterChat");
     if (label) label.textContent = `有效阅读 ${Math.min(seconds, minRead)} / ${minRead} 秒${seconds >= minRead ? " · 已达标" : ""}`;
+    if (bar) bar.style.width = `${Math.min(100, Math.round((Math.min(seconds, minRead) / Math.max(1, minRead)) * 100))}%`;
     if (button) {
       button.disabled = seconds < minRead;
       button.textContent = seconds >= minRead ? `进入这一幕，和 ${Store.character(ch.charId).name} 对话` : `继续阅读，还需 ${minRead - seconds} 秒`;
@@ -98,8 +150,8 @@ const App = {
       this._busy = false; this.route(); return;
     }
 
-    const mem = AI.extractMemory(text);
-    if (mem && Store.addMemory(charId, mem)) Store.addMessage(charId, "system", "📝 " + c.name + " 记住了：" + mem);
+    const extracted = AI.extractMemories(text).filter(item => Store.addMemory(charId, item, "auto"));
+    if (extracted.length) Store.addMessage(charId, "system", "📝 " + c.name + " 记住了：" + extracted.join("；"));
 
     this.route();
     const box = $("#msgs");
@@ -113,6 +165,7 @@ const App = {
         ? (r.usage.total_tokens ?? ((r.usage.prompt_tokens || 0) + (r.usage.completion_tokens || 0)))
         : 0;
       Store.track("message", { charId, source: r.source, model: r.model || "demo", tokens });
+      if (r.source === "demo") Store.track("demo_chat_turn", { charId });
       const chapterId = Store.state.currentChapter[charId];
       const chapter = chapterId ? Store.chapter(chapterId) : null;
       if (chapter) {
@@ -187,8 +240,9 @@ const App = {
   },
 
   // ---------- 章节 ----------
-  openChapter(id) {
+  openChapter(id, forceUnlock = false) {
     const ch = Store.chapter(id);
+    if (!ch) return;
     const previous = Store.previousChapter(ch);
     if (previous && !Store.state.completed[previous.id]) {
       const progress = Store.progress(previous.id);
@@ -199,6 +253,17 @@ const App = {
       return;
     }
     if (Store.isUnlocked(ch)) { location.hash = "#/chapter/" + id; return; }
+    const c = Store.character(ch.charId);
+    if (!forceUnlock && ch.price > 0 && !AI.hasConnection() && Store.demoRemaining(ch.charId) <= 0) {
+      this.modal(`
+        <h3>建议先配置 API Key 再解锁第 ${ch.no} 章</h3>
+        <p class="soft">你与「${esc(c ? c.name : "")}」的 ${Store.demoLimit()} 轮本地演示对话已全部用完。现在解锁虽可阅读本章剧情，但进入本章对话需要先配置你自己的 API Key。</p>
+        <div class="row wrap" style="margin-top:16px">
+          <a class="btn" href="#/settings?focus=ai" data-act="close">先去添加 API Key</a>
+          <button class="btn ghost" data-act="force-unlock-prompt" data-id="${id}">仍要解锁阅读（🪙 ${ch.price}）</button>
+        </div>`);
+      return;
+    }
     const enough = Store.state.coins >= ch.price;
     this.modal(`
       <h3>解锁第 ${ch.no} 章 ·《${esc(ch.title)}》</h3>
@@ -235,6 +300,7 @@ const App = {
       switch (act) {
         case "age-yes": Store.state.ageOk = true; Store.track("age_confirm"); this.route(); break;
         case "open-chapter": this.openChapter(id); break;
+        case "force-unlock-prompt": this.openChapter(id, true); break;
         case "confirm-unlock": {
           if (Store.unlock(Store.chapter(id))) { this.closeModal(); this.toast("解锁成功"); location.hash = "#/chapter/" + id; }
           break;
@@ -269,7 +335,13 @@ const App = {
         }
         case "reset": if (confirm("确定清空所有本地数据吗？此操作不能撤销。")) { Store.reset(); location.hash = "#/"; this.route(); } break;
         case "start-demo": this.closeModal(); { const input = $("#chatInput"); if (input) input.focus(); } break;
-        case "clear-ai": AI.clearConnection(); this.toast("当前 API Key 已清除"); this.route(); break;
+        case "clear-ai": AI.clearConnection(); Store.track("byok_cleared"); this.toast("当前 API Key 已清除"); this.route(); break;
+        case "admin-refresh": {
+          if (!this.adminCode) break;
+          this.loadAdminDashboard(this.adminCode).then(() => { this.toast("看板已刷新"); this.route(); }).catch(err => this.toast(err.message));
+          break;
+        }
+        case "admin-logout": this.adminCode = ""; this.adminDashboard = null; this.toast("已退出管理看板"); this.route(); break;
         case "close": this.closeModal(); break;
       }
     });
@@ -298,11 +370,24 @@ const App = {
           AI.saveConnection(connection);
           Store.state.settings.mode = "real";
           Store.save();
+          Store.track("byok_saved", { provider: connection.provider, model: connection.model });
           this.toast("连接成功，已保存到当前会话");
           this.route();
         }).catch(error => {
           this.toast(error.message);
           button.disabled = false; button.textContent = "测试连接并保存";
+        });
+      }
+      if (act === "admin-login") {
+        const code = String(d.adminCode || "").trim();
+        const button = f.querySelector("button[type=submit]");
+        button.disabled = true; button.textContent = "正在验证…";
+        this.loadAdminDashboard(code).then(() => {
+          this.toast("管理员验证通过");
+          this.route();
+        }).catch(error => {
+          this.toast(error.message);
+          button.disabled = false; button.textContent = "验证并加载全局漏斗";
         });
       }
       if (act === "save-preferences") {
@@ -359,6 +444,8 @@ const App = {
 
   async start() {
     Store.load();
+    Store.reporter = entry => this.postEvent(entry);
+    this.postEvent({ type: "visit", ts: Date.now() });
     this.bind();
     await Promise.all([
       RuntimeConfig.load(),

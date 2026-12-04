@@ -22,13 +22,14 @@
 - 服务端章节完成判定与自定义章节目标（按 `clientId + chapterId` 隔离持久化）；
 - 下一章前置守卫；
 - 服务端 JSONL/JSON 原子持久化（`events.jsonl`、`usage.json`、`custom-chapters.json`）、`.bak` 损坏恢复与严格脱敏；
-- 22 项自动化测试。
+- 客户端全链路事件上报（`POST /api/events`）与独立管理员口令保护的 14 项全局漏斗看板（`GET /api/dashboard`）；
+- 7 章沉浸剧情扩写、多条记忆同时抽取、无 Key 耗尽时解锁前提醒与章节达标直跳下一章交互；
+- 26 项自动化测试。
 
 当前最重要的下一步不是继续加页面，而是：
 
-1. 服务端事件上报接口与管理员漏斗看板（`POST /api/events`、`GET /api/dashboard`）；
-2. 服务端记忆 CRUD 和删除验证；
-3. 测试访问口令、备份和真机冒烟。
+1. 服务端记忆 CRUD、软删除、分类和“删除后连续 3 轮不再召回”验证（阶段 C）；
+2. 测试访问口令、备份恢复脚本、真实模型与真机冒烟（阶段 D）。
 
 ## 1. 产品与冻结范围
 
@@ -91,7 +92,7 @@ npm run check
 
 当前证据：
 
-- 22 项 Node 自动化测试通过；
+- 26 项 Node 自动化测试通过；
 - 所有 JavaScript 文件通过 `node --check`；
 - 浏览器已验证 45 秒阅读计时；
 - 未达标时下一章被阻止；
@@ -117,18 +118,20 @@ npm run check
 ├── server/
 │   ├── server.js             # HTTP 服务和 API 路由
 │   ├── config.json           # 冻结参数
-│   ├── .env.example          # 环境变量模板（HOST、PORT、TEST_ACCESS_CODE，纯 BYOK 不含平台 Key）
+│   ├── .env.example          # 环境变量模板（HOST、PORT、ADMIN_ACCESS_CODE、TEST_ACCESS_CODE，纯 BYOK）
 │   ├── data/                     # Git 忽略运行数据（events.jsonl / usage.json / custom-chapters.json）
 │   └── src/
 │       ├── providers.js          # 供应商白名单、请求适配和错误归一化
 │       ├── chapter-validation.js # 服务端章节目标和有效解锁计算
 │       ├── storage.js            # 单进程写队列、.tmp 原子替换、.bak 损坏恢复与容量裁剪
-│       ├── events.js             # 双重脱敏事件记录与原始事件零误差复算
-│       └── usage.js              # 每日 BYOK 配额、章节达标与自定义章节目标持久化
+│       ├── events.js             # 双重脱敏事件记录、客户端事件白名单与原始事件零误差复算
+│       ├── usage.js              # 每日 BYOK 配额、章节达标与自定义章节目标持久化
+│       └── dashboard.js          # 管理员常量时间鉴权与 14 项核心指标/有效解锁分成聚合
 └── tests/
     ├── prototype-regressions.test.mjs
     ├── server-foundation.test.mjs
-    └── persistence-stage1.test.mjs
+    ├── persistence-stage1.test.mjs
+    └── dashboard-stage2.test.mjs
 ```
 
 脚本加载顺序不可随意调整：
@@ -255,6 +258,14 @@ Content-Type: application/json
 
 需要请求头 `X-Client-Id`，按 `clientId + chapterId` 隔离持久化创作者自定义章节的互动目标提示与关键词（禁止覆盖 7 个预置章节）。
 
+### `POST /api/events`
+
+需要请求头 `X-Client-Id`，仅接受客户端白名单行为事件（单条或最多 20 条批量），自动剥离任何敏感字段并拒绝客户端伪造服务端权威事件（如 `chapter_complete`、`chat_request`）。
+
+### `GET /api/dashboard`
+
+需要请求头 `X-Admin-Code`（与服务端环境变量 `ADMIN_ACCESS_CODE` 进行常量时间摘要比对；未配置时返回 `503`）。实时从 `events.jsonl` 零误差复算 14 项核心漏斗指标、模型成功率/耗时/Token、记忆操作计数与**仅统计有效解锁**的创作者分成。
+
 ## 6. 状态与隐私边界
 
 ### 浏览器持久状态
@@ -294,19 +305,16 @@ Content-Type: application/json
 
 ### P0：进入 10–20 人封闭内测前必须完成
 
-1. **事件和漏斗尚未汇总展示**：服务端已持久化 API 侧事件，但前端行为上报（`POST /api/events`）和管理员全局漏斗看板（`GET /api/dashboard`）待阶段 B 接入。
+1. **记忆仍只在 localStorage**：没有服务端查看、编辑、软删除、审计和“删除后不再召回”测试（阶段 C）。
 
-2. **记忆仍只在 localStorage**：没有服务端查看、编辑、软删除、审计和“删除后不再召回”测试。
+2. **没有测试访问控制**：任何能访问服务地址的人都能打开页面；需要测试口令或邀请令牌（阶段 D）。
 
-3. **没有测试访问控制**：任何能访问服务地址的人都能打开页面；需要测试口令或邀请令牌。
+3. **服务端判定仍可被技术用户伪造**：服务端重新计算规则，但 `readSeconds` 和 `userTurns` 仍由客户端上报。薄服务内测可接受，但必须在文档中承认，不可当作正式计费依据。
 
-4. **服务端判定仍可被技术用户伪造**：服务端重新计算规则，但 `readSeconds` 和 `userTurns` 仍由客户端上报。薄服务内测可接受，但必须在文档中承认，不可当作正式计费依据。
-
-5. **真实供应商尚未使用真实 Key 完整冒烟**：适配层通过 mock 测试；需要 DeepSeek、OpenAI 和 SiliconFlow 各验证一次。
+4. **真实供应商尚未使用真实 Key 完整冒烟**：适配层通过 mock 测试；需要 DeepSeek、OpenAI 和 SiliconFlow 各验证一次。
 
 ### P1：强烈建议内测前完成
 
-- 管理员漏斗、有效解锁、错误率和 Token 看板（阶段 B）；
 - 备份和恢复脚本；
 - 输出安全检查；
 - iOS Safari、微信浏览器、Android Chrome 真机冒烟；
@@ -336,7 +344,7 @@ server/data/usage.json
 - 请求额度和章节完成在重启后可恢复；
 - 提供原始事件复算测试。
 
-### 阶段 B：事件接口和看板
+### 阶段 B：事件接口和看板（已完成）
 
 新增：
 
@@ -381,7 +389,7 @@ server/data/usage.json
 - 测试口令阻止未授权访问；
 - DeepSeek、OpenAI 和 SiliconFlow 各通过真实调用；
 - iOS Safari、微信内浏览器、Android Chrome 各通过一次；
-- 22 项现有测试持续通过，并补充前端事件上报/漏斗看板/记忆测试。
+- 26 项现有测试持续通过，并补充记忆服务化与访问口令测试。
 
 ## 10. Git 历史与恢复点
 

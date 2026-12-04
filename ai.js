@@ -54,9 +54,18 @@ const AI = {
     return body;
   },
 
+  extractMemories(text) {
+    const pattern = /(我叫[^，。！？,.!?\s]{1,10}|我是[^，。！？,.!?]{2,16}|我(?:很|最|超)?喜欢[^，。！？,.!?]{1,16}|我(?:不喜欢|讨厌|怕)[^，。！？,.!?]{1,16}|我在[^，。！？,.!?]{2,16}(?:工作|上班|读书|上学)|我的生日是[^，。！？,.!?]{2,10})/g;
+    const found = [];
+    let match;
+    while ((match = pattern.exec(String(text || ""))) !== null) {
+      if (match[0] && !found.includes(match[0])) found.push(match[0]);
+    }
+    return found;
+  },
+
   extractMemory(text) {
-    const match = text.match(/(我叫[^，。！？,.!?\s]{1,10}|我是[^，。！？,.!?]{2,16}|我(?:很|最|超)?喜欢[^，。！？,.!?]{1,16}|我(?:不喜欢|讨厌|怕)[^，。！？,.!?]{1,16}|我在[^，。！？,.!?]{2,16}(?:工作|上班|读书|上学)|我的生日是[^，。！？,.!?]{2,10})/);
-    return match ? match[0] : null;
+    return this.extractMemories(text)[0] || null;
   },
 
   systemPrompt(char, chapter, memories) {

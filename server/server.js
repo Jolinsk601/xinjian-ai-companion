@@ -6,6 +6,7 @@ const { SEED_CHAPTER_CHAR, evaluateChapter } = require("./src/chapter-validation
 const { createStorage } = require("./src/storage");
 const { createEventStore } = require("./src/events");
 const { createUsageStore } = require("./src/usage");
+const { buildDashboard, verifyAdminAccess } = require("./src/dashboard");
 
 const projectRoot = path.resolve(__dirname, "..");
 const configPath = path.join(__dirname, "config.json");
@@ -32,11 +33,14 @@ function loadConfig(overrides = {}) {
   const fileConfig = readJson(configPath);
   const envHost = String(process.env.HOST || "").trim();
   const envPort = Number(process.env.PORT);
+  const envAdminCode = String(process.env.ADMIN_ACCESS_CODE || "").trim();
   return {
     host: "127.0.0.1",
+    adminAccessCode: "",
     ...fileConfig,
     ...(envHost ? { host: envHost } : {}),
     ...(Number.isInteger(envPort) && envPort > 0 ? { port: envPort } : {}),
+    ...(envAdminCode ? { adminAccessCode: envAdminCode } : {}),
     ...overrides
   };
 }
@@ -199,6 +203,22 @@ function createAppServer(options = {}) {
       if (url.pathname === "/api/providers") {
         if (request.method !== "GET") return sendJson(response, 405, { error: "method_not_allowed" });
         return sendJson(response, 200, { providers: publicProviders() });
+      }
+
+      if (url.pathname === "/api/events") {
+        if (request.method !== "POST") return sendJson(response, 405, { error: "method_not_allowed" });
+        const clientId = requireClientId(request);
+        const body = await readBody(request);
+        const items = body && Array.isArray(body.events) ? body.events : [body];
+        const saved = await eventStore.recordClientEvents(clientId, items);
+        return sendJson(response, 200, { ok: true, accepted: saved.length });
+      }
+
+      if (url.pathname === "/api/dashboard") {
+        if (request.method !== "GET") return sendJson(response, 405, { error: "method_not_allowed" });
+        verifyAdminAccess(request, config);
+        const dashboard = buildDashboard(eventStore.readAll(), config);
+        return sendJson(response, 200, dashboard);
       }
 
       if (url.pathname === "/api/custom-chapters") {

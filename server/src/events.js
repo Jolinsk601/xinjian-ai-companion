@@ -5,6 +5,7 @@ const EVENTS_FILE = "events.jsonl";
 const ALLOWED_META_STRINGS = new Set([
   "charId",
   "chapterId",
+  "prevChapterId",
   "creatorId",
   "provider",
   "model",
@@ -19,6 +20,7 @@ const ALLOWED_META_NUMBERS = new Set([
   "price",
   "coins",
   "rmb",
+  "minutes",
   "status",
   "latencyMs",
   "promptTokens",
@@ -161,6 +163,17 @@ function createEventStore(storage) {
       await storage.appendJsonl(EVENTS_FILE, event);
       return event;
     },
+    async recordClientEvents(clientId, rawItems) {
+      const list = Array.isArray(rawItems) ? rawItems : [rawItems];
+      if (!list.length || list.length > 20) {
+        throw Object.assign(new Error("单次上报事件数量必须在 1–20 条之间"), { status: 400, code: "invalid_event_batch" });
+      }
+      const normalized = list.map(item => normalizeClientEvent(clientId, item));
+      for (const event of normalized) {
+        await storage.appendJsonl(EVENTS_FILE, event);
+      }
+      return normalized;
+    },
     readAll() {
       return storage.readJsonlSync(EVENTS_FILE);
     },
@@ -170,9 +183,56 @@ function createEventStore(storage) {
   };
 }
 
+const CLIENT_EVENT_ALIASES = {
+  unlock: "chapter_unlock",
+  support: "creator_support"
+};
+
+const CLIENT_EVENT_TYPES = new Set([
+  "visit",
+  "age_confirm",
+  "character_view",
+  "chapter_read_start",
+  "chapter_read_met",
+  "chat_enter",
+  "demo_chat_turn",
+  "byok_saved",
+  "byok_cleared",
+  "chapter_unlock",
+  "creator_support",
+  "subscribe",
+  "unsubscribe",
+  "recharge",
+  "memory_add",
+  "memory_edit",
+  "memory_delete",
+  "crisis_shown",
+  "time_reminder",
+  "creator_publish_character",
+  "creator_publish_chapter"
+]);
+
+function normalizeClientEvent(clientId, rawInput = {}) {
+  if (!rawInput || typeof rawInput !== "object" || Array.isArray(rawInput)) {
+    throw Object.assign(new Error("事件格式无效"), { status: 400, code: "invalid_event" });
+  }
+  const rawType = scrubString(rawInput.type, 60);
+  const mappedType = CLIENT_EVENT_ALIASES[rawType] || rawType;
+  if (!CLIENT_EVENT_TYPES.has(mappedType)) {
+    throw Object.assign(new Error("不支持的客户端事件类型"), { status: 400, code: "unsupported_event_type" });
+  }
+  return sanitizeEvent({
+    ...rawInput,
+    type: mappedType,
+    clientId
+  });
+}
+
 module.exports = {
+  CLIENT_EVENT_TYPES,
   EVENTS_FILE,
   createEventStore,
+  normalizeClientEvent,
   recomputeFromEvents,
   sanitizeEvent,
   shanghaiDay

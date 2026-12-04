@@ -105,6 +105,7 @@ const Views = {
       <div class="card tint" style="margin-top:16px">
         <p><b>章末互动目标：</b>${esc(ch.goal ? ch.goal.prompt : "与角色完成有效互动")}</p>
         <p class="muted" id="readProgress">有效阅读 ${Math.min(progress.readSeconds, minRead)} / ${minRead} 秒${readReady ? " · 已达标" : ""}</p>
+        <div class="read-bar"><span id="readBarFill" style="width:${Math.min(100, Math.round((Math.min(progress.readSeconds, minRead) / Math.max(1, minRead)) * 100))}%"></span></div>
         <button class="btn block" id="enterChapterChat" data-act="finish-chapter" data-id="${ch.id}" ${readReady ? "" : "disabled"}>${readReady ? `进入这一幕，和 ${esc(c.name)} 对话` : `继续阅读，还需 ${minRead - progress.readSeconds} 秒`}</button>
       </div>`;
   },
@@ -123,6 +124,7 @@ const Views = {
     const provider = connection ? AI.provider(connection.provider) : null;
     const mode = connection ? provider.label + " · " + connection.model : "演示模式 · 剩余 " + remaining + " 轮";
     const progress = ch ? Store.progress(ch.id) : null;
+    const nextCh = ch ? Store.chapters(id).find(item => item.no === ch.no + 1) : null;
     const targetTurns = RuntimeConfig.values.minValidTurns;
     return `
       <div class="chat-wrap">
@@ -135,7 +137,7 @@ const Views = {
           <a class="btn sm ghost" href="#/memory/${c.id}">记忆</a>
         </div>
         ${ch && progress && !progress.eligible ? `<div class="pill-note" style="margin:8px 0"><b>本章目标：</b>${esc(ch.goal ? ch.goal.prompt : "完成有效互动")}<br>有效对话 ${progress.validTurns}/${targetTurns}${progress.goalMet ? " · 目标已达成" : ""}</div>` : ""}
-        ${ch && progress && progress.eligible ? `<div class="pill-note" style="margin:8px 0;color:var(--ok)"><b>本章已达标</b>，下一章现已可以解锁。</div>` : ""}
+        ${ch && progress && progress.eligible ? `<div class="pill-note row between" style="margin:8px 0;color:var(--ok)"><span><b>本章已达标</b>，${nextCh ? `第 ${nextCh.no} 章《${esc(nextCh.title)}》现已开放` : "已完成当前发布的全部章节"}。</span>${nextCh ? `<button class="btn sm" type="button" data-act="open-chapter" data-id="${nextCh.id}">${Store.isUnlocked(nextCh) ? "阅读下一章 →" : "解锁下一章 →"}</button>` : `<a class="btn sm ghost" href="#/character/${c.id}">返回主页</a>`}</div>` : ""}
         <div class="msgs" id="msgs">${Store.chat(id).map(m => this.msgHtml(m)).join("")}</div>
         <form class="composer" data-act="send" data-id="${c.id}">
           <input id="chatInput" autocomplete="off" placeholder="${canSend ? "说点什么……" : "本角色的演示体验已结束"}" ${canSend ? "" : "disabled"}>
@@ -277,8 +279,8 @@ const Views = {
     ev.filter(e => e.type === "message").forEach(e => { byChar[e.charId] = (byChar[e.charId] || 0) + 1; });
     const main = Object.entries(byChar).sort((a, b) => b[1] - a[1])[0];
     return `
-      <h1>MVP 数据面板</h1>
-      <p class="muted">本机记录的行为数据，对应报告里 MVP 要验证的指标。正式测试时需要接入服务端埋点，汇总所有用户。</p>
+      <h1>我的本机体验记录</h1>
+      <p class="muted">仅展示你当前浏览器的个人体验统计，不会公开给其他用户。</p>
       <div class="grid">
         <div class="kpi"><div class="v">${days.size}</div><div class="k">活跃天数（首次使用距今 ${daysSince} 天）</div></div>
         <div class="kpi"><div class="v">${msgs}</div><div class="k">发送消息数</div></div>
@@ -339,8 +341,84 @@ const Views = {
       </form>
       <div class="card">
         <h3>数据</h3>
-        <p class="muted">所有数据只存在本机浏览器。</p>
+        <p class="muted">个人浏览与对话数据保存在本机浏览器。</p>
         <button class="btn ghost block" data-act="reset">清空所有数据，重新开始</button>
       </div>`;
+  },
+
+  // ---------- 管理员全局看板（普通界面无入口，需后端管理员口令校验） ----------
+  admin() {
+    const data = typeof App !== "undefined" && App.adminDashboard ? App.adminDashboard : null;
+    if (!data) {
+      return `
+        <h1>管理员全局看板</h1>
+        <p class="muted">该视图受服务端独立管理员口令保护，口令不会保存在本地存储或日志中。</p>
+        <form class="card" data-act="admin-login">
+          <label>管理员口令</label>
+          <input class="field" type="password" name="adminCode" required autocomplete="off" placeholder="请输入服务端 ADMIN_ACCESS_CODE">
+          <button class="btn block" type="submit" style="margin-top:12px">验证并加载全局漏斗</button>
+        </form>`;
+    }
+    const f = data.funnel, b = data.byok, m = data.models, mem = data.memory, mon = data.monetization, s = data.safety;
+    return `
+      <div class="row between">
+        <h1>全局内测验证看板</h1>
+        <div class="row">
+          <button class="btn sm ghost" data-act="admin-refresh">刷新</button>
+          <button class="btn sm dark" data-act="admin-logout">退出</button>
+        </div>
+      </div>
+      <p class="muted">基于服务端脱敏事件流实时复算 · 累计事件 ${data.totalEvents} 条</p>
+      <div class="grid">
+        <div class="kpi"><div class="v">${f.visitors}</div><div class="k">1. 访问用户数</div></div>
+        <div class="kpi"><div class="v">${f.validChapterCompleteRate}%</div><div class="k">8. 有效章节完成率（${f.validChapterCompleteUsers} 人）</div></div>
+        <div class="kpi"><div class="v">${b.apiKeyConfiguredRate}%</div><div class="k">10. API Key 配置率（${b.apiKeyConfiguredUsers} 人）</div></div>
+        <div class="kpi"><div class="v">${b.demoToByokRate}%</div><div class="k">11. 演示转 BYOK 比例（${b.demoConvertedUsers}/${b.demoUsers}）</div></div>
+      </div>
+
+      <h2>核心转化漏斗（1–9）</h2>
+      <div class="card"><table>
+        <tr><th>阶段</th><th>去重人数</th><th>占访问用户比</th></tr>
+        <tr><td>1. 访问用户</td><td>${f.visitors}</td><td>100%</td></tr>
+        <tr><td>2. 进入角色主页</td><td>${f.characterViewUsers}</td><td>${f.characterViewRate}%</td></tr>
+        <tr><td>3. 开始阅读章节</td><td>${f.readStartUsers}</td><td>${f.readStartRate}%</td></tr>
+        <tr><td>4. 阅读达到 45 秒</td><td>${f.read45sUsers}</td><td>${f.read45sRate}%</td></tr>
+        <tr><td>5. 进入角色聊天</td><td>${f.chatEnterUsers}</td><td>${f.chatEnterRate}%</td></tr>
+        <tr><td>6. 章节目标达成</td><td>${f.goalMetUsers}</td><td>${f.goalMetRate}%</td></tr>
+        <tr><td>7. 三轮有效对话达成</td><td>${f.threeValidTurnsUsers}</td><td>${f.threeValidTurnsRate}%</td></tr>
+        <tr><td>8. 有效章节完成</td><td>${f.validChapterCompleteUsers}</td><td>${f.validChapterCompleteRate}%</td></tr>
+        <tr><td>9. 下一章有效模拟解锁</td><td>${f.nextChapterUnlockUsers}</td><td>${f.nextChapterUnlockRate}%</td></tr>
+      </table></div>
+
+      <h2>模型调用质量与成本（12）</h2>
+      <div class="grid">
+        <div class="kpi"><div class="v">${m.successRate}%</div><div class="k">调用成功率（${m.successCalls}/${m.totalCalls}，错误率 ${m.errorRate}%）</div></div>
+        <div class="kpi"><div class="v">${m.avgLatencyMs}ms</div><div class="k">平均耗时（P95 ${m.p95LatencyMs}ms）</div></div>
+        <div class="kpi"><div class="v">${m.totalTokens}</div><div class="k">总消耗 Tokens（限流 ${m.rateLimitedCalls} 次）</div></div>
+        <div class="kpi"><div class="v">${data.chapters.validCompletions}/${data.chapters.invalidAttempts}</div><div class="k">有效完成次数 / 未达标校验次数</div></div>
+      </div>
+      ${m.byProviderModel.length ? `<div class="card" style="margin-top:12px"><table>
+        <tr><th>供应商 / 模型</th><th>成功/总数</th><th>平均耗时</th><th>Tokens</th></tr>
+        ${m.byProviderModel.map(row => `<tr><td>${esc(row.provider)} · ${esc(row.model)}</td><td>${row.successes}/${row.calls} (${row.successRate}%)</td><td>${row.avgLatencyMs}ms</td><td>${row.totalTokens}</td></tr>`).join("")}
+      </table></div>` : ""}
+
+      <h2>记忆操作、模拟商业化与安全（13–14）</h2>
+      <div class="card"><table>
+        <tr><th>指标项</th><th>数值</th></tr>
+        <tr><td>13. 记忆新增 / 编辑 / 删除次数</td><td>${mem.additions} / ${mem.edits} / ${mem.deletions}</td></tr>
+        <tr><td>14a. 模拟会员开通用户率</td><td>${mon.membershipUsers} 人（${mon.membershipRate}%，共 ${mon.membershipEvents} 次）</td></tr>
+        <tr><td>14b. 有效章节解锁用户率</td><td>${mon.chapterUnlockUsers} 人（${mon.chapterUnlockRate}%，有效 ${mon.validUnlocks} 次 / 无效拦截 ${mon.invalidUnlocks} 次）</td></tr>
+        <tr><td>14c. 创作者应援用户率</td><td>${mon.supportUsers} 人（${mon.supportRate}%，共 ${mon.supportEvents} 次）</td></tr>
+        <tr><td>危机保护触发（服务端 + 客户端）</td><td>${s.totalCrisisTriggers} 次（不记录原文）</td></tr>
+      </table></div>
+
+      <h2>创作者有效分成明细（仅统计有效解锁）</h2>
+      <div class="card"><table>
+        <tr><th>创作者</th><th>有效解锁</th><th>应援次数</th><th>折算分成</th></tr>
+        ${mon.creatorEarnings.map(row => {
+          const cr = Store.creator(row.creatorId);
+          return `<tr><td>${esc(cr ? cr.name : row.creatorId)}</td><td>${row.validUnlocks}（🪙 ${row.chapterCoins}）</td><td>${row.supportCount}（🪙 ${row.supportCoins}）</td><td>¥${row.shareRmb.toFixed(2)}</td></tr>`;
+        }).join("") || '<tr><td colspan="4" class="muted">暂无有效解锁或应援记录</td></tr>'}
+      </table></div>`;
   }
 };

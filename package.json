@@ -6,6 +6,6 @@
     "dev": "node server/server.js",
     "start": "node server/server.js",
     "test": "node --test tests/*.test.mjs",
-    "check": "node --check data.js && node --check config.js && node --check valid.js && node --check store.js && node --check ai.js && node --check views.js && node --check app.js && node --check server/server.js && node --check server/src/providers.js && node --check server/src/chapter-validation.js && node --check server/src/storage.js && node --check server/src/events.js && node --check server/src/usage.js"
+    "check": "node --check data.js && node --check config.js && node --check valid.js && node --check store.js && node --check ai.js && node --check views.js && node --check app.js && node --check server/server.js && node --check server/src/providers.js && node --check server/src/chapter-validation.js && node --check server/src/storage.js && node --check server/src/events.js && node --check server/src/usage.js && node --check server/src/dashboard.js"
   }
 }

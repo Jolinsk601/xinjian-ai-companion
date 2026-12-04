@@ -3,6 +3,7 @@ const STORE_KEY = "xinjian_mvp_v1";
 
 const Store = {
   state: null,
+  reporter: null,
 
   defaults() {
     return {
@@ -64,9 +65,13 @@ const Store = {
   reset() { localStorage.removeItem(STORE_KEY); this.load(); },
 
   track(type, data = {}) {
-    this.state.events.push(Object.assign({ type, ts: Date.now() }, data));
+    const entry = Object.assign({ type, ts: Date.now() }, data);
+    this.state.events.push(entry);
     if (this.state.events.length > 5000) this.state.events.shift();
     this.save();
+    if (typeof this.reporter === "function") {
+      try { this.reporter(entry); } catch (e) { /* 忽略远端上报异常 */ }
+    }
   },
 
   // ---- 内容 ----
@@ -98,6 +103,7 @@ const Store = {
   cancelSubscription() {
     this.state.sub.autoRenew = false;
     this.save();
+    this.track("unsubscribe");
   },
 
   spend(coins) {
@@ -112,7 +118,15 @@ const Store = {
     if (!this.spend(ch.price)) return false;
     this.state.unlocked[ch.id] = true;
     const c = this.character(ch.charId);
-    this.track("unlock", { chapterId: ch.id, charId: ch.charId, creatorId: c.creatorId, coins: ch.price });
+    const prev = this.previousChapter(ch);
+    this.track("unlock", {
+      chapterId: ch.id,
+      prevChapterId: prev ? prev.id : "",
+      no: ch.no,
+      charId: ch.charId,
+      creatorId: c ? c.creatorId : "",
+      coins: ch.price
+    });
     return true;
   },
 
@@ -201,14 +215,31 @@ const Store = {
     return Number.isInteger(configured) && configured > 0 ? configured : SEED.pricing.memberMemorySlots;
   },
   memorySlots() { return this.isMember() ? this.memberMemorySlots() : this.freeMemorySlots(); },
-  addMemory(charId, text) {
+  inferMemoryCategory(text, fallback = "manual") {
+    const s = String(text || "");
+    if (/^(我叫|我是)/.test(s)) return "identity";
+    if (/^我(?:很|最|超)?喜欢|^我(?:不喜欢|讨厌|怕)/.test(s)) return "preference";
+    if (/^我的生日是/.test(s)) return "important_date";
+    if (/^我在.*(?:工作|上班|读书|上学)/.test(s)) return "life";
+    return fallback;
+  },
+  addMemory(charId, text, source = "manual") {
     const list = this.memories(charId);
     if (list.some(m => m.text === text)) return false;
-    list.push({ id: "m" + Date.now() + Math.random().toString(36).slice(2, 6), text, ts: Date.now() });
+    const category = source === "manual" ? "manual" : this.inferMemoryCategory(text, "life");
+    list.push({ id: "m" + Date.now() + Math.random().toString(36).slice(2, 6), text, category, source, ts: Date.now() });
     while (list.length > this.memorySlots()) list.shift(); // 超出容量时遗忘最早的
-    this.save(); return true;
+    this.save();
+    this.track("memory_add", { charId, category, source });
+    return true;
   },
-  deleteMemory(charId, id) { this.state.memories[charId] = this.memories(charId).filter(m => m.id !== id); this.save(); },
+  deleteMemory(charId, id) {
+    const list = this.memories(charId);
+    const removed = list.find(m => m.id === id);
+    this.state.memories[charId] = list.filter(m => m.id !== id);
+    this.save();
+    if (removed) this.track("memory_delete", { charId, category: removed.category || "manual" });
+  },
 
   // ---- 创作者 ----
   creatorEarnings(creatorId) {
