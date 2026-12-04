@@ -1,0 +1,16 @@
+const RuntimeConfig = {
+  values: {
+    minReadSeconds: 45,
+    minValidTurns: 3,
+    demoTurnsPerCharacter: 5,
+    dailyRequestLimit: 40
+  },
+
+  async load() {
+    try {
+      const response = await fetch("/api/config", { cache: "no-store" });
+      if (response.ok) this.values = Object.assign({}, this.values, await response.json());
+    } catch (error) { /* 使用安全默认值 */ }
+    return this.values;
+  }
+};

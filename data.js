@@ -50,6 +50,7 @@ window.SEED = {
   chapters: [
     { id: "lin-1", charId: "lin", no: 1, title: "雨夜的第一杯", price: 0,
       summary: "用户在雨夜第一次走进林晏的咖啡馆，林晏为用户做了一杯热饮。",
+      goal: { prompt: "告诉林晏你今天的心情或想喝什么", keywords: ["心情", "累", "开心", "难过", "咖啡", "拿铁", "美式", "热可可", "喝"] },
       scenes: [
         { who: "narration", text: "晚上十一点，雨下得很大。你推开一扇亮着暖光的木门，门铃轻响。" },
         { who: "char", text: "欢迎。这么晚了还在外面，是刚下班吗？" },
@@ -58,6 +59,7 @@ window.SEED = {
       ] },
     { id: "lin-2", charId: "lin", no: 2, title: "熟客的名字", price: 30,
       summary: "林晏第一次叫出用户的名字，并说起这家店的来历。",
+      goal: { prompt: "回应林晏关于睡不着的问题", keywords: ["睡不着", "失眠", "睡眠", "晚上", "夜里", "会睡", "能睡"] },
       scenes: [
         { who: "narration", text: "这是你第五次来。他已经不用问你要喝什么了。" },
         { who: "char", text: "这家店是我外婆留下的。她说，晚上睡不着的人，也需要一个地方。" },
@@ -65,12 +67,14 @@ window.SEED = {
       ] },
     { id: "lin-3", charId: "lin", no: 3, title: "打烊之后", price: 50,
       summary: "打烊后，林晏邀请用户留下来，一起尝试一款新的特调。",
+      goal: { prompt: "为新的特调提出一个名字", keywords: ["叫", "名字", "命名", "可以叫", "我想叫"] },
       scenes: [
         { who: "narration", text: "凌晨一点，店里只剩下你们两个人。他把招牌翻到“休息中”。" },
         { who: "char", text: "我在试一款新的特调，还没有名字。你来帮它起一个吧。" }
       ] },
     { id: "shen-1", charId: "shen", no: 1, title: "城西灯案", price: 0,
       summary: "城西一户人家的灯一夜之间全部熄灭，主人失踪。沈临渊邀请用户一起查案。",
+      goal: { prompt: "说出你想先调查的线索", keywords: ["灯", "邻人", "声音", "卷宗", "失踪", "线索", "调查", "先查"] },
       scenes: [
         { who: "narration", text: "大理寺的烛火彻夜未熄。案上摊着一份卷宗。" },
         { who: "char", text: "城西周家，一夜之间七盏灯全灭，家主不知所踪。邻人说，什么声音都没听见。" },
@@ -78,18 +82,21 @@ window.SEED = {
       ] },
     { id: "shen-2", charId: "shen", no: 2, title: "门槛上的泥", price: 30,
       summary: "在周家门槛发现了不属于城西的红泥，线索指向城外的旧窑。",
+      goal: { prompt: "判断红泥线索下一步该怎么查", keywords: ["旧窑", "城外", "红泥", "去查", "调查", "追踪"] },
       scenes: [
         { who: "narration", text: "周家的门槛上，有一道干涸的红泥印。" },
         { who: "char", text: "城西是黄土。这种红泥，只有城外三十里的旧窑才有。" }
       ] },
     { id: "xia-1", charId: "xia", no: 1, title: "新人报到", price: 0,
       summary: "用户入职第一天，被隔壁工位的夏棠拉去吃午饭。",
+      goal: { prompt: "回应夏棠的午饭邀请", keywords: ["去", "一起", "午饭", "吃", "拉面", "有约", "没约"] },
       scenes: [
         { who: "narration", text: "入职第一天，你刚坐下，隔壁工位就探出一个脑袋。" },
         { who: "char", text: "新同事！我叫夏棠！你中午有约吗？没有的话跟我走，我知道一家超好吃的！" }
       ] },
     { id: "xia-2", charId: "xia", no: 2, title: "周五的需求", price: 20,
       summary: "周五下午五点，老板突然加了一个需求，夏棠和用户一起想办法。",
+      goal: { prompt: "告诉夏棠你准备负责哪一部分", keywords: ["我负责", "负责", "我来", "需求", "测试", "文档", "开发", "设计"] },
       scenes: [
         { who: "narration", text: "周五下午五点零二分，群里弹出老板的消息：“这个需求今天能上吗？”" },
         { who: "char", text: "……我宣布，今天的奶茶取消，改成战斗模式！你负责哪部分？" }

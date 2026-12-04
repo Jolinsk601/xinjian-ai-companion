@@ -99,3 +99,28 @@ test("connection test normalizes a provider response without exposing the key", 
     await new Promise(resolve => server.close(resolve));
   }
 });
+
+test("chapter completion enforces reading plus goal or valid-turn threshold", async () => {
+  await withServer(async baseUrl => {
+    const headers = { "content-type": "application/json", "x-client-id": "client_test_123" };
+    const tooShort = await fetch(`${baseUrl}/api/chapter/complete`, {
+      method: "POST", headers,
+      body: JSON.stringify({ chapterId: "lin-1", readSeconds: 44, userTurns: ["我今天有点累"] })
+    });
+    assert.equal((await tooShort.json()).eligible, false);
+
+    const goalComplete = await fetch(`${baseUrl}/api/chapter/complete`, {
+      method: "POST", headers,
+      body: JSON.stringify({ chapterId: "lin-1", readSeconds: 45, userTurns: ["我今天有点累"] })
+    });
+    const result = await goalComplete.json();
+    assert.equal(result.eligible, true);
+    assert.equal(result.goalMet, true);
+
+    const turnsComplete = await fetch(`${baseUrl}/api/chapter/complete`, {
+      method: "POST", headers,
+      body: JSON.stringify({ chapterId: "lin-1", readSeconds: 45, userTurns: ["第一条有效内容", "第二条有效内容", "第三条有效内容"] })
+    });
+    assert.equal((await turnsComplete.json()).eligible, true);
+  });
+});

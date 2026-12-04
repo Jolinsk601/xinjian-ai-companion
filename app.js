@@ -3,6 +3,8 @@ const $ = s => document.querySelector(s);
 
 const App = {
   route() {
+    const openModal = $("#modal");
+    if (openModal && !openModal.classList.contains("hidden")) this.closeModal();
     const hash = location.hash.replace(/^#\/?/, "");
     const [path, qs] = hash.split("?");
     const parts = path.split("/").filter(Boolean);
@@ -34,6 +36,23 @@ const App = {
   },
 
   scrollChat() { const m = $("#msgs"); if (m) m.scrollTop = m.scrollHeight; },
+
+  tickRead() {
+    if (document.visibilityState !== "visible") return;
+    const match = location.hash.match(/^#\/chapter\/([^?]+)/);
+    if (!match) return;
+    const ch = Store.chapter(match[1]);
+    if (!ch || !Store.isUnlocked(ch)) return;
+    const seconds = Store.addReadSecond(ch.id);
+    const minRead = RuntimeConfig.values.minReadSeconds;
+    const label = $("#readProgress");
+    const button = $("#enterChapterChat");
+    if (label) label.textContent = `有效阅读 ${Math.min(seconds, minRead)} / ${minRead} 秒${seconds >= minRead ? " · 已达标" : ""}`;
+    if (button) {
+      button.disabled = seconds < minRead;
+      button.textContent = seconds >= minRead ? `进入这一幕，和 ${Store.character(ch.charId).name} 对话` : `继续阅读，还需 ${minRead - seconds} 秒`;
+    }
+  },
 
   toast(text) {
     const t = $("#toast"); t.textContent = text; t.classList.remove("hidden");
@@ -90,6 +109,12 @@ const App = {
       const r = await AI.reply(c, Store.chat(charId), text);
       Store.addMessage(charId, "char", r.text);
       Store.track("message", { charId, source: r.source, model: r.model || "demo", tokens: r.usage ? r.usage.total_tokens : 0 });
+      const chapterId = Store.state.currentChapter[charId];
+      const chapter = chapterId ? Store.chapter(chapterId) : null;
+      if (chapter) {
+        Store.recordChapterTurn(chapter, text);
+        await this.verifyChapter(chapter);
+      }
     } catch (error) {
       Store.addMessage(charId, "system", "真实 AI 请求失败：" + error.message);
       Store.track("message_error", { charId, reason: error.message });
@@ -98,9 +123,37 @@ const App = {
     if (location.hash.startsWith("#/chat/" + charId)) { this.route(); const i = $("#chatInput"); if (i) i.focus(); }
   },
 
+  async verifyChapter(chapter) {
+    const progress = Store.progress(chapter.id);
+    try {
+      const response = await fetch("/api/chapter/complete", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-client-id": Store.state.clientId },
+        body: JSON.stringify({ chapterId: chapter.id, readSeconds: progress.readSeconds, userTurns: progress.validTexts })
+      });
+      const result = await response.json();
+      if (response.ok && result.eligible && !progress.eligible) {
+        Store.markChapterEligible(chapter, result);
+        this.toast("本章互动已达标，下一章现已开放");
+      } else if (response.ok) {
+        Object.assign(progress, result);
+        Store.save();
+      }
+    } catch (error) { /* 保留本地进度，下次对话重试 */ }
+  },
+
   // ---------- 章节 ----------
   openChapter(id) {
     const ch = Store.chapter(id);
+    const previous = Store.previousChapter(ch);
+    if (previous && !Store.state.completed[previous.id]) {
+      const progress = Store.progress(previous.id);
+      this.modal(`<h3>请先完成上一章互动</h3>
+        <p class="soft">第 ${previous.no} 章还未达到解锁条件：阅读至少 ${RuntimeConfig.values.minReadSeconds} 秒，并完成章节目标或 ${RuntimeConfig.values.minValidTurns} 轮有效对话。</p>
+        <div class="pill-note">当前：阅读 ${progress.readSeconds} 秒 · 有效对话 ${progress.validTurns} 轮${progress.goalMet ? " · 目标已达成" : ""}</div>
+        <div class="row" style="margin-top:16px"><a class="btn" href="#/chapter/${previous.id}" data-act="close">继续上一章</a><button class="btn ghost" data-act="close">稍后再说</button></div>`);
+      return;
+    }
     if (Store.isUnlocked(ch)) { location.hash = "#/chapter/" + id; return; }
     const enough = Store.state.coins >= ch.price;
     this.modal(`
@@ -143,7 +196,9 @@ const App = {
           break;
         }
         case "finish-chapter": {
-          const ch = Store.chapter(id); Store.completeChapter(ch);
+          const ch = Store.chapter(id);
+          if (Store.progress(ch.id).readSeconds < RuntimeConfig.values.minReadSeconds) { this.toast("请先完成有效阅读时间"); break; }
+          Store.startChapter(ch);
           Store.addMessage(ch.charId, "system", "—— 进入第 " + ch.no + " 章《" + ch.title + "》——");
           location.hash = "#/chat/" + ch.charId; break;
         }
@@ -234,10 +289,11 @@ const App = {
 
     $("#modal").addEventListener("click", e => { if (e.target.id === "modal") this.closeModal(); });
     window.addEventListener("hashchange", () => this.route());
+    setInterval(() => this.tickRead(), 1000);
     setInterval(() => this.checkReminder(), 30000);
   },
 
-  start() { Store.load(); this.bind(); this.route(); }
+  async start() { Store.load(); this.bind(); await RuntimeConfig.load(); this.route(); }
 };
 
 App.start();

@@ -23,12 +23,12 @@ async function createPrototype() {
       setItem(key, value) { session.set(key, String(value)); },
       removeItem(key) { session.delete(key); }
     },
-    setTimeout,
+    setTimeout(callback) { callback(); return 0; },
     fetch: async () => { throw new Error("unexpected fetch"); }
   });
   context.window = context;
 
-  for (const file of ["data.js", "store.js", "ai.js", "views.js"]) {
+  for (const file of ["data.js", "config.js", "valid.js", "store.js", "ai.js", "views.js"]) {
     const source = await readFile(new URL(file, root), "utf8");
     vm.runInContext(source, context, { filename: file });
   }
@@ -41,7 +41,7 @@ test("chapter entry still renders the character greeting after the scene marker"
   const result = vm.runInContext(`
     (() => {
       const chapter = Store.chapter("lin-1");
-      Store.completeChapter(chapter);
+      Store.startChapter(chapter);
       Store.addMessage("lin", "system", "—— 进入第 1 章《雨夜的第一杯》——");
       const html = Views.chat(["lin"]);
       return {
@@ -53,6 +53,22 @@ test("chapter entry still renders the character greeting after the scene marker"
 
   assert.equal(result.greetings, 1);
   assert.match(result.html, /欢迎回来。外面下雨了吧？/);
+});
+
+test("chapter progress rejects short and repeated turns but accepts meaningful text", async () => {
+  const context = await createPrototype();
+  const result = vm.runInContext(`
+    (() => {
+      const chapter = Store.chapter("lin-1");
+      Store.recordChapterTurn(chapter, "嗯");
+      Store.recordChapterTurn(chapter, "我今天有点累");
+      Store.recordChapterTurn(chapter, "我今天有点累");
+      Store.recordChapterTurn(chapter, "我想喝一杯拿铁");
+      return Store.progress(chapter.id);
+    })()
+  `, context);
+  assert.equal(result.validTurns, 2);
+  assert.equal(result.goalMet, true);
 });
 
 test("each character gets exactly five local demo turns", async () => {

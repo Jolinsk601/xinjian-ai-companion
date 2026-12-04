@@ -2,6 +2,7 @@ const fs = require("node:fs");
 const http = require("node:http");
 const path = require("node:path");
 const { callProvider, publicProviders, validateConnection } = require("./src/providers");
+const { evaluateChapter } = require("./src/chapter-validation");
 
 const projectRoot = path.resolve(__dirname, "..");
 const configPath = path.join(__dirname, "config.json");
@@ -162,6 +163,14 @@ function createAppServer(options = {}) {
     if (url.pathname === "/api/providers") {
       if (request.method !== "GET") return sendJson(response, 405, { error: "method_not_allowed" });
       return sendJson(response, 200, { providers: publicProviders() });
+    }
+
+    if (url.pathname === "/api/chapter/complete") {
+      if (request.method !== "POST") return sendJson(response, 405, { error: "method_not_allowed" });
+      const clientId = String(request.headers["x-client-id"] || "");
+      if (!/^[A-Za-z0-9_-]{8,80}$/.test(clientId)) return sendJson(response, 400, { error: "invalid_client_id" });
+      const body = await readBody(request);
+      return sendJson(response, 200, evaluateChapter(body, config));
     }
 
     if (url.pathname === "/api/provider/test" || url.pathname === "/api/chat") {

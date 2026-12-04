@@ -67,7 +67,7 @@ const Views = {
         ${chs.map(ch => {
           const unlocked = Store.isUnlocked(ch);
           const done = Store.state.completed[ch.id];
-          const status = done ? '<span class="done">已读</span>' : unlocked ? '<span class="done">可阅读</span>' : `<span class="lock">🪙 ${ch.price} 解锁</span>`;
+          const status = done ? '<span class="done">已达标</span>' : unlocked ? '<span class="done">可阅读</span>' : `<span class="lock">🪙 ${ch.price} 解锁</span>`;
           return `<div class="chapter" data-act="open-chapter" data-id="${ch.id}" style="cursor:pointer">
             <div><b>第 ${ch.no} 章 · ${esc(ch.title)}</b><div class="muted">${ch.price === 0 ? "免费" : "付费章节"}</div></div>
             ${status}
@@ -93,6 +93,9 @@ const Views = {
     if (!ch) return `<p>章节不存在。</p>`;
     const c = Store.character(ch.charId);
     if (!Store.isUnlocked(ch)) return `<p>该章节尚未解锁。</p><a class="btn" href="#/character/${c.id}">返回</a>`;
+    const progress = Store.progress(ch.id);
+    const minRead = RuntimeConfig.values.minReadSeconds;
+    const readReady = progress.readSeconds >= minRead;
     return `
       <a class="muted" href="#/character/${c.id}">← ${esc(c.name)}</a>
       <h1>第 ${ch.no} 章 · ${esc(ch.title)}</h1>
@@ -100,8 +103,9 @@ const Views = {
         ? `<div class="scene char"><b>${esc(c.name)}：</b>${esc(s.text)}</div>`
         : `<div class="scene narration">${esc(s.text)}</div>`).join("")}
       <div class="card tint" style="margin-top:16px">
-        <p>剧情到这里，接下来由你决定怎么回应 TA。</p>
-        <button class="btn block" data-act="finish-chapter" data-id="${ch.id}">进入这一幕，和 ${esc(c.name)} 对话</button>
+        <p><b>章末互动目标：</b>${esc(ch.goal ? ch.goal.prompt : "与角色完成有效互动")}</p>
+        <p class="muted" id="readProgress">有效阅读 ${Math.min(progress.readSeconds, minRead)} / ${minRead} 秒${readReady ? " · 已达标" : ""}</p>
+        <button class="btn block" id="enterChapterChat" data-act="finish-chapter" data-id="${ch.id}" ${readReady ? "" : "disabled"}>${readReady ? `进入这一幕，和 ${esc(c.name)} 对话` : `继续阅读，还需 ${minRead - progress.readSeconds} 秒`}</button>
       </div>`;
   },
 
@@ -118,6 +122,8 @@ const Views = {
     const canSend = !!connection || remaining > 0;
     const provider = connection ? AI.provider(connection.provider) : null;
     const mode = connection ? provider.label + " · " + connection.model : "演示模式 · 剩余 " + remaining + " 轮";
+    const progress = ch ? Store.progress(ch.id) : null;
+    const targetTurns = RuntimeConfig.values.minValidTurns;
     return `
       <div class="chat-wrap">
         <div class="chat-head">
@@ -128,6 +134,8 @@ const Views = {
           </div>
           <a class="btn sm ghost" href="#/memory/${c.id}">记忆</a>
         </div>
+        ${ch && progress && !progress.eligible ? `<div class="pill-note" style="margin:8px 0"><b>本章目标：</b>${esc(ch.goal ? ch.goal.prompt : "完成有效互动")}<br>有效对话 ${progress.validTurns}/${targetTurns}${progress.goalMet ? " · 目标已达成" : ""}</div>` : ""}
+        ${ch && progress && progress.eligible ? `<div class="pill-note" style="margin:8px 0;color:var(--ok)"><b>本章已达标</b>，下一章现已可以解锁。</div>` : ""}
         <div class="msgs" id="msgs">${Store.chat(id).map(m => this.msgHtml(m)).join("")}</div>
         <form class="composer" data-act="send" data-id="${c.id}">
           <input id="chatInput" autocomplete="off" placeholder="${canSend ? "说点什么……" : "本角色的演示体验已结束"}" ${canSend ? "" : "disabled"}>

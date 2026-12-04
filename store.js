@@ -6,11 +6,13 @@ const Store = {
 
   defaults() {
     return {
+      schemaVersion: 2,
       ageOk: false,
       coins: 100, // 新用户赠送
       sub: { active: false, until: 0, autoRenew: false },
       unlocked: {},          // chapterId: true
       completed: {},         // chapterId: true
+      chapterProgress: {},   // chapterId: reading and interaction validation
       supports: {},          // creatorId: until timestamp
       chats: {},             // charId: [{role, text, ts}]
       demoTurns: {},         // charId: completed local demo turns
@@ -28,13 +30,21 @@ const Store = {
   load() {
     try {
       const raw = localStorage.getItem(STORE_KEY);
-      this.state = raw ? Object.assign(this.defaults(), JSON.parse(raw)) : this.defaults();
+      const parsed = raw ? JSON.parse(raw) : null;
+      const previousVersion = parsed ? (parsed.schemaVersion || 1) : 2;
+      this.state = parsed ? Object.assign(this.defaults(), parsed) : this.defaults();
+      if (previousVersion < 2) {
+        this.state.completed = {};
+        this.state.chapterProgress = {};
+        this.state.schemaVersion = 2;
+      }
       this.state.sub = Object.assign(this.defaults().sub, this.state.sub || {});
       this.state.settings = Object.assign(this.defaults().settings, this.state.settings || {});
       delete this.state.settings.apiKey;
       delete this.state.settings.baseUrl;
       delete this.state.settings.model;
       this.state.demoTurns = this.state.demoTurns || {};
+      this.state.chapterProgress = this.state.chapterProgress || {};
       this.state.clientId = this.state.clientId || this.defaults().clientId;
     } catch (e) {
       this.state = this.defaults();
@@ -112,13 +122,52 @@ const Store = {
     return true;
   },
 
-  completeChapter(ch) {
+  startChapter(ch) {
+    this.state.currentChapter[ch.charId] = ch.id;
+    this.progress(ch.id);
+    this.save();
+  },
+
+  progress(chapterId) {
+    return this.state.chapterProgress[chapterId] || (this.state.chapterProgress[chapterId] = {
+      readSeconds: 0,
+      validTurns: 0,
+      validTexts: [],
+      goalMet: false,
+      eligible: false
+    });
+  },
+
+  addReadSecond(chapterId) {
+    const progress = this.progress(chapterId);
+    progress.readSeconds = Math.min(3600, progress.readSeconds + 1);
+    if (progress.readSeconds % 5 === 0) this.save();
+    return progress.readSeconds;
+  },
+
+  recordChapterTurn(ch, text) {
+    const progress = this.progress(ch.id);
+    if (Validation.isValidTurn(text, progress.validTexts)) {
+      progress.validTexts.push(String(text).trim());
+      progress.validTurns = progress.validTexts.length;
+    }
+    progress.goalMet = Validation.goalMet(ch, progress.validTexts);
+    this.save();
+    return progress;
+  },
+
+  markChapterEligible(ch, result) {
+    const progress = this.progress(ch.id);
+    Object.assign(progress, result, { eligible: true, completedAt: Date.now() });
     if (!this.state.completed[ch.id]) {
       this.state.completed[ch.id] = true;
-      this.track("chapter_complete", { chapterId: ch.id, charId: ch.charId });
+      this.track("chapter_complete", { chapterId: ch.id, charId: ch.charId, valid: true });
     }
-    this.state.currentChapter[ch.charId] = ch.id;
     this.save();
+  },
+
+  previousChapter(ch) {
+    return this.chapters(ch.charId).find(item => item.no === ch.no - 1) || null;
   },
 
   demoUsed(charId) { return this.state.demoTurns[charId] || 0; },
