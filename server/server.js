@@ -7,6 +7,7 @@ const { createStorage } = require("./src/storage");
 const { createEventStore } = require("./src/events");
 const { createUsageStore } = require("./src/usage");
 const { buildDashboard, verifyAdminAccess } = require("./src/dashboard");
+const { createMemoryStore, injectActiveMemoriesIntoMessages } = require("./src/memory");
 
 const projectRoot = path.resolve(__dirname, "..");
 const configPath = path.join(__dirname, "config.json");
@@ -185,6 +186,10 @@ function createAppServer(options = {}) {
   const usageStore = createUsageStore(storage, {
     maxCustomChaptersPerClient: config.maxCustomChaptersPerClient
   });
+  const memoryStore = createMemoryStore(storage, {
+    freeMemorySlots: config.freeMemorySlots,
+    memberMemorySlots: config.memberMemorySlots
+  });
 
   const server = http.createServer(async (request, response) => {
     const url = new URL(request.url, "http://localhost");
@@ -219,6 +224,72 @@ function createAppServer(options = {}) {
         verifyAdminAccess(request, config);
         const dashboard = buildDashboard(eventStore.readAll(), config);
         return sendJson(response, 200, dashboard);
+      }
+
+      if (url.pathname === "/api/memory") {
+        const clientId = requireClientId(request);
+        if (request.method === "GET") {
+          const charId = url.searchParams.get("charId");
+          if (charId !== null && charId.trim() !== "") {
+            const trimmed = charId.trim();
+            return sendJson(response, 200, { charId: trimmed, memories: memoryStore.listActive(clientId, trimmed) });
+          }
+          return sendJson(response, 200, { byChar: memoryStore.listAllByClient(clientId) });
+        }
+        if (request.method === "POST") {
+          const body = await readBody(request);
+          const result = await memoryStore.addMemory(clientId, body);
+          if (result.created) {
+            await eventStore.record({
+              type: "memory_add",
+              clientId,
+              meta: {
+                charId: result.memory.charId,
+                category: result.memory.category,
+                source: result.memory.source,
+                member: Boolean(body && body.isMember)
+              }
+            });
+          }
+          return sendJson(response, result.created ? 201 : 200, { ok: true, ...result });
+        }
+        return sendJson(response, 405, { error: "method_not_allowed" });
+      }
+
+      const memoryMatch = url.pathname.match(/^\/api\/memory\/([A-Za-z0-9_-]{2,80})$/);
+      if (memoryMatch) {
+        const clientId = requireClientId(request);
+        const memoryId = memoryMatch[1];
+        if (request.method === "PATCH") {
+          const body = await readBody(request);
+          const memory = await memoryStore.updateMemory(clientId, memoryId, body);
+          await eventStore.record({
+            type: "memory_edit",
+            clientId,
+            meta: {
+              charId: memory.charId,
+              category: memory.category
+            }
+          });
+          return sendJson(response, 200, { ok: true, memory });
+        }
+        if (request.method === "DELETE") {
+          const memory = await memoryStore.softDeleteMemory(clientId, memoryId);
+          await eventStore.record({
+            type: "memory_delete",
+            clientId,
+            meta: {
+              charId: memory.charId,
+              category: memory.category
+            }
+          });
+          return sendJson(response, 200, {
+            ok: true,
+            deletedId: memory.id,
+            deletedAt: memory.deletedAt
+          });
+        }
+        return sendJson(response, 405, { error: "method_not_allowed" });
       }
 
       if (url.pathname === "/api/custom-chapters") {
@@ -329,10 +400,14 @@ function createAppServer(options = {}) {
         }
 
         const startedAt = Date.now();
+        const effectiveMessages = (!isTest && charId && memoryStore.hasAnyRecord(clientId, charId))
+          ? injectActiveMemoriesIntoMessages(messages, memoryStore.listActive(clientId, charId))
+          : messages;
+
         try {
           const result = await callProvider({
             ...connection,
-            messages,
+            messages: effectiveMessages,
             maxTokens: isTest ? 16 : config.maxOutputTokens,
             fetchImpl
           });
@@ -391,7 +466,7 @@ function createAppServer(options = {}) {
     }
   });
 
-  server.locals = { storage, eventStore, usageStore };
+  server.locals = { storage, eventStore, usageStore, memoryStore };
   return server;
 }
 

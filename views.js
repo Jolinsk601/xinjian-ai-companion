@@ -167,18 +167,34 @@ const Views = {
   // ---------- 记忆 ----------
   memory([id]) {
     const c = Store.character(id);
+    if (!c) return `<p>角色不存在。</p>`;
     const list = Store.memories(id);
+    const categoryOptions = Object.entries(Store.memoryCategoryLabels)
+      .map(([value, label]) => `<option value="${value}" ${value === "manual" ? "selected" : ""}>${esc(label)}</option>`)
+      .join("");
     return `
       <a class="muted" href="#/chat/${id}">← 返回聊天</a>
       <h1>${esc(c.name)} 记得的事</h1>
-      <p class="muted">聊天中你主动说出的信息（如“我叫……”“我喜欢……”）会被记住，用于让角色更懂你。你可以随时删除。容量：${list.length}/${Store.memorySlots()}${Store.isMember() ? "（会员）" : "，开通会员可扩容到 " + Store.memberMemorySlots() + " 条"}。</p>
+      <p class="muted">聊天中你主动说出的信息（如“我叫……”“我喜欢……”）会被记住，你可以随时编辑或删除（删除后后续对话不再召回）。容量：${list.length}/${Store.memorySlots()}${Store.isMember() ? "（会员）" : "，开通会员可扩容到 " + Store.memberMemorySlots() + " 条"}。</p>
       <div class="card">
-        ${list.map(m => `<div class="mem"><div>${esc(m.text)}<div class="muted">${fmtDate(m.ts)}</div></div>
-          <button class="btn sm ghost" data-act="del-mem" data-char="${id}" data-id="${m.id}">删除</button></div>`).join("") || '<p class="muted">还没有记住任何事。试着告诉 TA“我叫……”或“我喜欢……”。</p>'}
+        ${list.map(m => {
+          const edited = m.updatedAt && m.createdAt && m.updatedAt > m.createdAt;
+          return `<div class="mem">
+            <div style="flex:1;min-width:0;padding-right:8px">
+              <div>${esc(m.text)}</div>
+              <div class="muted" style="margin-top:4px"><span class="tag" style="margin:0 6px 0 0">${esc(Store.memoryCategoryLabel(m.category))}</span>${fmtDate(m.updatedAt || m.createdAt || m.ts)}${edited ? " · 已编辑" : ""}</div>
+            </div>
+            <div class="row" style="gap:6px">
+              <button class="btn sm ghost" data-act="edit-mem" data-char="${id}" data-id="${m.id}">编辑</button>
+              <button class="btn sm ghost" data-act="del-mem" data-char="${id}" data-id="${m.id}">删除</button>
+            </div>
+          </div>`;
+        }).join("") || '<p class="muted">还没有记住任何事。试着告诉 TA“我叫……”或“我喜欢……”。</p>'}
       </div>
       <form class="card" data-act="add-mem" data-id="${id}">
         <label>手动添加一条让 TA 记住的事</label>
-        <div class="row"><input class="field" name="text" maxlength="40" placeholder="例如：我在做产品经理"><button class="btn sm" type="submit">添加</button></div>
+        <select class="field" name="category" style="margin-bottom:8px">${categoryOptions}</select>
+        <div class="row"><input class="field" name="text" maxlength="80" required placeholder="例如：我在做产品经理"><button class="btn sm" type="submit">添加</button></div>
       </form>
       <button class="btn ghost block" data-act="export-chat" data-id="${id}">导出与 ${esc(c.name)} 的聊天记录</button>`;
   },

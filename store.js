@@ -201,9 +201,20 @@ const Store = {
   },
 
   // ---- 聊天与记忆 ----
+  memoryCategoryLabels: {
+    identity: "称呼与身份",
+    preference: "喜好与习惯",
+    life: "生活近况",
+    important_date: "纪念日与日期",
+    manual: "手动备注"
+  },
+  memoryCategoryLabel(category) {
+    return this.memoryCategoryLabels[category] || "手动备注";
+  },
   chat(charId) { return this.state.chats[charId] || (this.state.chats[charId] = []); },
   addMessage(charId, role, text) { this.chat(charId).push({ role, text, ts: Date.now() }); this.save(); },
-  memories(charId) { return this.state.memories[charId] || (this.state.memories[charId] = []); },
+  rawMemories(charId) { return this.state.memories[charId] || (this.state.memories[charId] = []); },
+  memories(charId) { return this.rawMemories(charId).filter(m => !m.deletedAt); },
   freeMemorySlots() {
     const raw = typeof RuntimeConfig !== "undefined" && RuntimeConfig.values ? RuntimeConfig.values.freeMemorySlots : undefined;
     const configured = Number(raw);
@@ -223,22 +234,77 @@ const Store = {
     if (/^我在.*(?:工作|上班|读书|上学)/.test(s)) return "life";
     return fallback;
   },
-  addMemory(charId, text, source = "manual") {
-    const list = this.memories(charId);
-    if (list.some(m => m.text === text)) return false;
-    const category = source === "manual" ? "manual" : this.inferMemoryCategory(text, "life");
-    list.push({ id: "m" + Date.now() + Math.random().toString(36).slice(2, 6), text, category, source, ts: Date.now() });
-    while (list.length > this.memorySlots()) list.shift(); // 超出容量时遗忘最早的
+  addMemory(charId, text, source = "manual", categoryOverride = null) {
+    const rawList = this.rawMemories(charId);
+    const active = rawList.filter(m => !m.deletedAt);
+    const cleanText = String(text || "").trim().slice(0, 80);
+    if (!cleanText || active.some(m => m.text === cleanText)) return null;
+    const category = categoryOverride && this.memoryCategoryLabels[categoryOverride]
+      ? categoryOverride
+      : (source === "manual" ? "manual" : this.inferMemoryCategory(cleanText, "life"));
+    const now = Date.now();
+    const entry = {
+      id: "m" + now + Math.random().toString(36).slice(2, 6),
+      charId,
+      text: cleanText,
+      category,
+      source,
+      createdAt: now,
+      updatedAt: now,
+      deletedAt: null,
+      ts: now
+    };
+    rawList.push(entry);
+    const nextActive = rawList.filter(m => !m.deletedAt);
+    while (nextActive.length > this.memorySlots()) {
+      const oldest = nextActive.shift();
+      oldest.deletedAt = now;
+      oldest.updatedAt = now;
+    }
     this.save();
     this.track("memory_add", { charId, category, source });
-    return true;
+    return entry;
+  },
+  updateMemory(charId, id, patch = {}) {
+    const found = this.rawMemories(charId).find(m => m.id === id && !m.deletedAt);
+    if (!found) return null;
+    if (patch.text !== undefined) {
+      const nextText = String(patch.text || "").trim().slice(0, 80);
+      if (!nextText) return null;
+      found.text = nextText;
+    }
+    if (patch.category && this.memoryCategoryLabels[patch.category]) {
+      found.category = patch.category;
+    }
+    found.updatedAt = Date.now();
+    found.ts = found.updatedAt;
+    this.save();
+    this.track("memory_edit", { charId, category: found.category || "manual" });
+    return found;
   },
   deleteMemory(charId, id) {
-    const list = this.memories(charId);
-    const removed = list.find(m => m.id === id);
-    this.state.memories[charId] = list.filter(m => m.id !== id);
+    const found = this.rawMemories(charId).find(m => m.id === id && !m.deletedAt);
+    if (!found) return null;
+    found.deletedAt = Date.now();
+    found.updatedAt = found.deletedAt;
     this.save();
-    if (removed) this.track("memory_delete", { charId, category: removed.category || "manual" });
+    this.track("memory_delete", { charId, category: found.category || "manual" });
+    return found;
+  },
+  replaceServerMemories(charId, serverList = []) {
+    this.state.memories[charId] = (Array.isArray(serverList) ? serverList : [])
+      .filter(item => item && !item.deletedAt)
+      .map(item => Object.assign({}, item, { ts: item.updatedAt || item.createdAt || Date.now() }));
+    this.save();
+  },
+  replaceAllServerMemories(byChar = {}) {
+    if (!byChar || typeof byChar !== "object") return;
+    Object.entries(byChar).forEach(([charId, list]) => {
+      this.state.memories[charId] = (Array.isArray(list) ? list : [])
+        .filter(item => item && !item.deletedAt)
+        .map(item => Object.assign({}, item, { ts: item.updatedAt || item.createdAt || Date.now() }));
+    });
+    this.save();
   },
 
   // ---- 创作者 ----

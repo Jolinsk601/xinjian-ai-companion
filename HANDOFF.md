@@ -23,13 +23,13 @@
 - 下一章前置守卫；
 - 服务端 JSONL/JSON 原子持久化（`events.jsonl`、`usage.json`、`custom-chapters.json`）、`.bak` 损坏恢复与严格脱敏；
 - 客户端全链路事件上报（`POST /api/events`）与独立管理员口令保护的 14 项全局漏斗看板（`GET /api/dashboard`）；
+- 服务端记忆 CRUD、软删除、5 类分类、5/25 容量限制与 `/api/chat` 权威召回剔除；
 - 7 章沉浸剧情扩写、多条记忆同时抽取、无 Key 耗尽时解锁前提醒与章节达标直跳下一章交互；
-- 26 项自动化测试。
+- 29 项自动化测试。
 
 当前最重要的下一步不是继续加页面，而是：
 
-1. 服务端记忆 CRUD、软删除、分类和“删除后连续 3 轮不再召回”验证（阶段 C）；
-2. 测试访问口令、备份恢复脚本、真实模型与真机冒烟（阶段 D）。
+1. 测试访问口令门禁、备份恢复脚本、输出安全与真机/真实模型冒烟（阶段 D）。
 
 ## 1. 产品与冻结范围
 
@@ -92,7 +92,7 @@ npm run check
 
 当前证据：
 
-- 26 项 Node 自动化测试通过；
+- 29 项 Node 自动化测试通过；
 - 所有 JavaScript 文件通过 `node --check`；
 - 浏览器已验证 45 秒阅读计时；
 - 未达标时下一章被阻止；
@@ -126,12 +126,14 @@ npm run check
 │       ├── storage.js            # 单进程写队列、.tmp 原子替换、.bak 损坏恢复与容量裁剪
 │       ├── events.js             # 双重脱敏事件记录、客户端事件白名单与原始事件零误差复算
 │       ├── usage.js              # 每日 BYOK 配额、章节达标与自定义章节目标持久化
-│       └── dashboard.js          # 管理员常量时间鉴权与 14 项核心指标/有效解锁分成聚合
+│       ├── dashboard.js          # 管理员常量时间鉴权与 14 项核心指标/有效解锁分成聚合
+│       └── memory.js             # 按 clientId+charId 隔离的记忆 CRUD、软删除与召回过滤
 └── tests/
     ├── prototype-regressions.test.mjs
     ├── server-foundation.test.mjs
     ├── persistence-stage1.test.mjs
-    └── dashboard-stage2.test.mjs
+    ├── dashboard-stage2.test.mjs
+    └── memory-stage3.test.mjs
 ```
 
 脚本加载顺序不可随意调整：
@@ -266,6 +268,10 @@ Content-Type: application/json
 
 需要请求头 `X-Admin-Code`（与服务端环境变量 `ADMIN_ACCESS_CODE` 进行常量时间摘要比对；未配置时返回 `503`）。实时从 `events.jsonl` 零误差复算 14 项核心漏斗指标、模型成功率/耗时/Token、记忆操作计数与**仅统计有效解锁**的创作者分成。
 
+### `GET / POST / PATCH / DELETE /api/memory`
+
+需要请求头 `X-Client-Id`，按 `clientId + charId` 隔离持久化长期记忆（`server/data/memories.json`，配 `.bak` 备份；普通 5 条 / 模拟会员 25 条），支持 5 类分类与软删除时间戳审计；`/api/chat` 转发前权威过滤已软删除条目。
+
 ## 6. 状态与隐私边界
 
 ### 浏览器持久状态
@@ -299,19 +305,18 @@ Content-Type: application/json
 
 - `events.jsonl`：单行 JSON 事件流（含请求耗时、Token、状态码、章节校验结果，严格剔除 API Key、聊天原文、危机原文、`userTurns` 和记忆正文；支持行数与体积自动裁剪）；
 - `usage.json`：按上海自然日持久化的 BYOK 请求计数与各 `clientId` 的章节完成快照（写前备份 `.bak`，损坏时自动隔离 `.corrupt.*` 并回退恢复）；
-- `custom-chapters.json`：按 `clientId + chapterId` 绑定的创作者自定义章节目标关键词。
+- `custom-chapters.json`：按 `clientId + chapterId` 绑定的创作者自定义章节目标关键词；
+- `memories.json`：按 `clientId + charId` 隔离的用户长期记忆与软删除审计状态（正文不进 `events.jsonl`）。
 
 ## 7. 明确缺口与风险
 
 ### P0：进入 10–20 人封闭内测前必须完成
 
-1. **记忆仍只在 localStorage**：没有服务端查看、编辑、软删除、审计和“删除后不再召回”测试（阶段 C）。
+1. **没有测试访问控制**：任何能访问服务地址的人都能打开页面；需要测试口令或邀请令牌（阶段 D）。
 
-2. **没有测试访问控制**：任何能访问服务地址的人都能打开页面；需要测试口令或邀请令牌（阶段 D）。
+2. **服务端判定仍可被技术用户伪造**：服务端重新计算规则，但 `readSeconds` 和 `userTurns` 仍由客户端上报。薄服务内测可接受，但必须在文档中承认，不可当作正式计费依据。
 
-3. **服务端判定仍可被技术用户伪造**：服务端重新计算规则，但 `readSeconds` 和 `userTurns` 仍由客户端上报。薄服务内测可接受，但必须在文档中承认，不可当作正式计费依据。
-
-4. **真实供应商尚未使用真实 Key 完整冒烟**：适配层通过 mock 测试；需要 DeepSeek、OpenAI 和 SiliconFlow 各验证一次。
+3. **真实供应商尚未使用真实 Key 完整冒烟**：适配层通过 mock 测试；需要 DeepSeek、OpenAI 和 SiliconFlow 各验证一次。
 
 ### P1：强烈建议内测前完成
 
@@ -359,7 +364,7 @@ server/data/usage.json
 - 创作者收益只统计有效解锁；
 - 危机事件只记类型，不记原文。
 
-### 阶段 C：记忆服务化
+### 阶段 C：记忆服务化（已完成）
 
 新增：
 
@@ -389,7 +394,7 @@ server/data/usage.json
 - 测试口令阻止未授权访问；
 - DeepSeek、OpenAI 和 SiliconFlow 各通过真实调用；
 - iOS Safari、微信内浏览器、Android Chrome 各通过一次；
-- 26 项现有测试持续通过，并补充记忆服务化与访问口令测试。
+- 29 项现有测试持续通过，并补充访问口令与备份恢复测试。
 
 ## 10. Git 历史与恢复点
 

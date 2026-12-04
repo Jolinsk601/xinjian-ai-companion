@@ -5,7 +5,7 @@ const CLIENT_REPORTABLE_EVENTS = new Set([
   "visit", "age_confirm", "character_view", "chapter_read_start", "chapter_read_met",
   "chat_enter", "demo_chat_turn", "byok_saved", "byok_cleared", "unlock", "chapter_unlock",
   "support", "creator_support", "subscribe", "unsubscribe", "recharge",
-  "memory_add", "memory_edit", "memory_delete", "crisis_shown", "time_reminder",
+  "crisis_shown", "time_reminder",
   "creator_publish_character", "creator_publish_chapter"
 ]);
 
@@ -150,8 +150,13 @@ const App = {
       this._busy = false; this.route(); return;
     }
 
-    const extracted = AI.extractMemories(text).filter(item => Store.addMemory(charId, item, "auto"));
-    if (extracted.length) Store.addMessage(charId, "system", "📝 " + c.name + " 记住了：" + extracted.join("；"));
+    const rawExtracted = AI.extractMemories(text);
+    const addedTexts = [];
+    for (const item of rawExtracted) {
+      const created = await this.createMemoryWithSync(charId, item, "auto");
+      if (created) addedTexts.push(item);
+    }
+    if (addedTexts.length) Store.addMessage(charId, "system", "📝 " + c.name + " 记住了：" + addedTexts.join("；"));
 
     this.route();
     const box = $("#msgs");
@@ -203,6 +208,119 @@ const App = {
     for (const chapter of list) {
       await this.syncCustomChapter(chapter);
     }
+  },
+
+  async syncAllMemories() {
+    try {
+      const localMap = Store.state.memories || {};
+      for (const [charId, list] of Object.entries(localMap)) {
+        for (const item of Array.isArray(list) ? list : []) {
+          if (!item || item.deletedAt || String(item.id || "").startsWith("mem_")) continue;
+          await fetch("/api/memory", {
+            method: "POST",
+            headers: { "content-type": "application/json", "x-client-id": Store.state.clientId },
+            body: JSON.stringify({
+              charId,
+              text: item.text,
+              category: item.category,
+              source: item.source || "manual",
+              isMember: Store.isMember()
+            })
+          });
+        }
+      }
+      const response = await fetch("/api/memory", {
+        cache: "no-store",
+        headers: { "x-client-id": Store.state.clientId }
+      });
+      if (!response.ok) return;
+      const body = await response.json();
+      if (body && body.byChar) Store.replaceAllServerMemories(body.byChar);
+    } catch (error) { /* 离线时保持本地记忆 */ }
+  },
+
+  async refreshCharMemories(charId) {
+    const response = await fetch(`/api/memory?charId=${encodeURIComponent(charId)}`, {
+      cache: "no-store",
+      headers: { "x-client-id": Store.state.clientId }
+    });
+    if (!response.ok) return;
+    const body = await response.json();
+    if (body && Array.isArray(body.memories)) Store.replaceServerMemories(charId, body.memories);
+  },
+
+  async createMemoryWithSync(charId, text, source = "manual", category = null) {
+    const localEntry = Store.addMemory(charId, text, source, category);
+    if (!localEntry) return null;
+    try {
+      const response = await fetch("/api/memory", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-client-id": Store.state.clientId },
+        body: JSON.stringify({
+          charId,
+          text: localEntry.text,
+          category: localEntry.category,
+          source: localEntry.source,
+          isMember: Store.isMember()
+        })
+      });
+      if (response.ok) await this.refreshCharMemories(charId);
+    } catch (error) { /* 离线时保留本地新增条目 */ }
+    return localEntry;
+  },
+
+  async updateMemoryWithSync(charId, id, patch) {
+    try {
+      if (String(id || "").startsWith("mem_")) {
+        const response = await fetch(`/api/memory/${encodeURIComponent(id)}`, {
+          method: "PATCH",
+          headers: { "content-type": "application/json", "x-client-id": Store.state.clientId },
+          body: JSON.stringify(patch)
+        });
+        const body = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(body.message || "更新记忆失败");
+        Store.updateMemory(charId, id, patch);
+        await this.refreshCharMemories(charId);
+        return true;
+      }
+      return Boolean(Store.updateMemory(charId, id, patch));
+    } catch (error) {
+      this.toast(error.message || "更新记忆失败");
+      return false;
+    }
+  },
+
+  async deleteMemoryWithSync(charId, id) {
+    Store.deleteMemory(charId, id);
+    if (String(id || "").startsWith("mem_")) {
+      try {
+        await fetch(`/api/memory/${encodeURIComponent(id)}`, {
+          method: "DELETE",
+          headers: { "x-client-id": Store.state.clientId }
+        });
+        await this.refreshCharMemories(charId);
+      } catch (error) { /* 离线时保留本地软删除状态 */ }
+    }
+  },
+
+  openEditMemoryModal(charId, id) {
+    const item = Store.memories(charId).find(m => m.id === id);
+    if (!item) return;
+    const options = Object.entries(Store.memoryCategoryLabels)
+      .map(([value, label]) => `<option value="${value}" ${value === item.category ? "selected" : ""}>${esc(label)}</option>`)
+      .join("");
+    this.modal(`
+      <h3>编辑记忆</h3>
+      <form data-act="save-mem-edit" data-char="${esc(charId)}" data-id="${esc(id)}">
+        <label>分类</label>
+        <select class="field" name="category">${options}</select>
+        <label>记忆内容</label>
+        <input class="field" name="text" maxlength="80" required value="${esc(item.text)}">
+        <div class="row" style="margin-top:16px">
+          <button class="btn ghost" type="button" data-act="close">取消</button>
+          <button class="btn" type="submit">保存修改</button>
+        </div>
+      </form>`);
   },
 
   async syncChapterCompletions() {
@@ -325,7 +443,8 @@ const App = {
         case "recharge": { const p = SEED.pricing.packs[+el.dataset.i]; Store.recharge(p); this.toast("充值成功（模拟）+" + p.coins); this.route(); break; }
         case "subscribe": Store.subscribe(); this.toast("会员已开通（模拟）"); this.route(); break;
         case "unsub": Store.cancelSubscription(); this.toast("已取消自动续费"); this.route(); break;
-        case "del-mem": Store.deleteMemory(el.dataset.char, id); this.route(); break;
+        case "edit-mem": this.openEditMemoryModal(el.dataset.char, id); break;
+        case "del-mem": this.deleteMemoryWithSync(el.dataset.char, id).then(() => { this.toast("记忆已删除"); this.route(); }); break;
         case "export-chat": {
           const c = Store.character(id);
           const text = Store.chat(id).filter(m => m.role !== "help").map(m => `[${new Date(m.ts).toLocaleString("zh-CN")}] ${m.role === "user" ? "我" : m.role === "char" ? c.name : "系统"}：${m.text}`).join("\n");
@@ -360,7 +479,20 @@ const App = {
       e.preventDefault();
       const d = Object.fromEntries(new FormData(f));
       if (act === "send") { const i = $("#chatInput"); const v = i.value; i.value = ""; this.send(f.dataset.id, v); }
-      if (act === "add-mem") { if (d.text.trim()) Store.addMemory(f.dataset.id, d.text.trim()); this.route(); }
+      if (act === "add-mem") {
+        if (d.text.trim()) {
+          this.createMemoryWithSync(f.dataset.id, d.text.trim(), "manual", d.category || "manual")
+            .then(() => { this.toast("记忆已添加"); this.route(); });
+        }
+      }
+      if (act === "save-mem-edit") {
+        this.updateMemoryWithSync(f.dataset.char, f.dataset.id, {
+          text: d.text.trim(),
+          category: d.category
+        }).then(ok => {
+          if (ok) { this.closeModal(); this.toast("记忆已更新"); this.route(); }
+        });
+      }
       if (act === "save-ai-settings") {
         const current = AI.connection();
         const connection = { provider: d.provider, model: d.model.trim(), apiKey: d.apiKey.trim() || (current && current.apiKey) || "" };
@@ -451,7 +583,8 @@ const App = {
       RuntimeConfig.load(),
       AI.loadProviders(),
       this.syncAllCustomChapters(),
-      this.syncChapterCompletions()
+      this.syncChapterCompletions(),
+      this.syncAllMemories()
     ]);
     this.route();
   }
