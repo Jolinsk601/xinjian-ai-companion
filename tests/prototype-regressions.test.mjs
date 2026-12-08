@@ -157,8 +157,8 @@ test("settings page removes BYOK entry and displays hosted AI quota", async () =
   const html = vm.runInContext(`Views.settings()`, context);
   assert.doesNotMatch(html, /真实 AI 连接/);
   assert.doesNotMatch(html, /请输入你自己的 API Key/);
-  assert.match(html, /AI 对话额度/);
-  assert.match(html, /平台已统一托管模型服务/);
+  assert.match(html, /当前权益与对话额度/);
+  assert.doesNotMatch(html, /估算推理成本/);
 });
 
 test("daily quota and memory slots follow RuntimeConfig values", async () => {

@@ -64,10 +64,7 @@ const App = {
     if (name === "chat") {
       this.scrollChat();
     }
-    if (name === "settings" && query.focus === "ai") {
-      const section = $("#ai-settings");
-      if (section) section.scrollIntoView({ behavior: "smooth", block: "start" });
-    }
+
   },
 
   chrome(name) {
@@ -421,8 +418,8 @@ const App = {
           break;
         }
         case "confirm-support": if (Store.support(id)) { this.closeModal(); this.toast("应援成功，谢谢你支持创作者！"); this.route(); } break;
-        case "recharge": { const p = SEED.pricing.packs[+el.dataset.i]; Store.recharge(p); this.toast("充值成功（模拟）+" + p.coins); this.route(); break; }
-        case "subscribe": Store.subscribe(); this.toast("会员已开通（模拟）"); this.route(); break;
+        case "recharge": { const p = SEED.pricing.packs[+el.dataset.i]; Store.recharge(p); this.toast("充值成功 +" + p.coins); this.route(); break; }
+        case "subscribe": Store.subscribe(); this.toast("会员已开通"); this.route(); break;
         case "unsub": Store.cancelSubscription(); this.toast("已取消自动续费"); this.route(); break;
         case "edit-mem": this.openEditMemoryModal(el.dataset.char, id); break;
         case "del-mem": this.deleteMemoryWithSync(el.dataset.char, id).then(() => { this.toast("记忆已删除"); this.route(); }); break;
@@ -485,9 +482,9 @@ const App = {
         });
       }
       if (act === "save-preferences") {
-        Object.assign(Store.state.settings, { costPerMsg: +d.costPerMsg || 0, remindMinutes: Math.max(1, +d.remindMinutes || 120) });
+        Object.assign(Store.state.settings, { remindMinutes: Math.max(1, +d.remindMinutes || 120) });
         Store.save();
-        this.toast("偏好已保存");
+        this.toast("提醒设置已保存");
       }
       if (act === "new-char") {
         const palette = [["#8A4FFF", "#C3A6FF"], ["#D9467A", "#F29BB8"], ["#2B6CB0", "#7FB3E6"], ["#B7791F", "#E9C46A"]];

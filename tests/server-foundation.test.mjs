@@ -41,7 +41,7 @@ test("public config exposes the frozen validation defaults without secrets", asy
     const response = await fetch(`${baseUrl}/api/config`);
     const body = await response.json();
     assert.equal(response.status, 200);
-    assert.equal(body.minReadSeconds, 45);
+    assert.equal(body.minReadSeconds, 5);
     assert.equal(body.minValidTurns, 3);
     assert.equal(body.freeDailyRequestLimit, 10);
     assert.equal(body.memberDailyRequestLimit, 80);
@@ -92,13 +92,13 @@ test("chapter completion enforces reading plus goal or valid-turn threshold", as
     const headers = { "content-type": "application/json", "x-client-id": "client_test_123" };
     const tooShort = await fetch(`${baseUrl}/api/chapter/complete`, {
       method: "POST", headers,
-      body: JSON.stringify({ chapterId: "lin-1", readSeconds: 44, userTurns: ["我今天有点累"] })
+      body: JSON.stringify({ chapterId: "lin-1", readSeconds: 4, userTurns: ["我今天有点累"] })
     });
     assert.equal((await tooShort.json()).eligible, false);
 
     const goalComplete = await fetch(`${baseUrl}/api/chapter/complete`, {
       method: "POST", headers,
-      body: JSON.stringify({ chapterId: "lin-1", readSeconds: 45, userTurns: ["我今天有点累"] })
+      body: JSON.stringify({ chapterId: "lin-1", readSeconds: 5, userTurns: ["我今天有点累"] })
     });
     const result = await goalComplete.json();
     assert.equal(result.eligible, true);
@@ -106,7 +106,7 @@ test("chapter completion enforces reading plus goal or valid-turn threshold", as
 
     const turnsComplete = await fetch(`${baseUrl}/api/chapter/complete`, {
       method: "POST", headers,
-      body: JSON.stringify({ chapterId: "lin-1", readSeconds: 45, userTurns: ["第一条有效内容", "第二条有效内容", "第三条有效内容"] })
+      body: JSON.stringify({ chapterId: "lin-1", readSeconds: 5, userTurns: ["第一条有效内容", "第二条有效内容", "第三条有效内容"] })
     });
     assert.equal((await turnsComplete.json()).eligible, true);
   });

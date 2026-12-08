@@ -1,6 +1,6 @@
 const RuntimeConfig = {
   values: {
-    minReadSeconds: 45,
+    minReadSeconds: 5,
     minValidTurns: 3,
     freeDailyRequestLimit: 10,
     memberDailyRequestLimit: 80,

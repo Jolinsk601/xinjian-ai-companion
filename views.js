@@ -215,7 +215,7 @@ const Views = {
       <div class="card tint">
         <div class="muted">金币余额</div>
         <div style="font-size:32px;font-weight:700">🪙 ${st.coins}</div>
-        <div class="muted">10 金币 = 1 元 · 用于解锁章节和应援创作者 · 本 MVP 为模拟支付，不会真实扣款</div>
+        <div class="muted">10 金币 = 1 元 · 用于解锁章节和应援创作者</div>
       </div>
       <h2>充值</h2>
       <div class="grid" style="grid-template-columns:1fr 1fr 1fr">
@@ -230,8 +230,8 @@ const Views = {
           ? st.sub.autoRenew !== false
             ? `<button class="btn ghost block" data-act="unsub">取消自动续费</button>`
             : `<div class="pill-note">已取消自动续费，当期权益保留至 ${fmtDate(st.sub.until)}</div>`
-          : `<button class="btn block" data-act="subscribe">开通会员（模拟）</button>`}
-        <p class="muted" style="margin-top:8px">随时可取消，取消后当期权益保留到到期日。</p>
+          : `<button class="btn block" data-act="subscribe">立即开通会员</button>`}
+        <p class="muted" style="margin-top:8px">随时可取消，取消后当期权益保留到到期日 · 内测期间暂不产生真实扣款。</p>
       </div>`;
   },
 
@@ -329,35 +329,43 @@ const Views = {
       </table></div>`;
   },
 
-  // ---------- 设置 ----------
-  settings() {
+  // ---------- 我的 ----------
+  me() {
     const s = Store.state.settings;
     const quota = Store.quotaInfo();
+    const remindChoices = [30, 60, 120, 180];
+    const currentRemind = remindChoices.includes(Number(s.remindMinutes)) ? Number(s.remindMinutes) : 120;
     return `
-      <h1>设置</h1>
+      <h1>我的</h1>
       <div class="card">
-        <div class="row between"><h3>AI 对话额度</h3><span class="done">${quota.isMember ? "会员" : "免费版"}</span></div>
-        <p class="soft">平台已统一托管模型服务，无需配置 API Key。今日剩余 <b>${quota.remaining} / ${quota.limit}</b> 条对话额度。</p>
-        ${quota.isMember ? "" : `<a class="btn ghost block" href="#/wallet" style="margin-top:10px">开通会员提升每日额度（${RuntimeConfig.values.memberDailyRequestLimit || 80} 条/天）</a>`}
+        <div class="row between"><h3>当前权益与对话额度</h3><span class="done">${quota.isMember ? "会员" : "免费版"}</span></div>
+        <p class="soft">今日剩余 <b>${quota.remaining} / ${quota.limit}</b> 条 AI 对话额度 · 金币余额 <b>🪙 ${Store.state.coins}</b></p>
+        <div class="row wrap" style="margin-top:12px">
+          <a class="btn sm" href="#/wallet">${quota.isMember ? "管理钱包与会员" : "开通会员提升额度"}</a>
+        </div>
       </div>
       <form class="card" data-act="save-preferences">
-        <h3>使用偏好</h3>
-        <label>估算推理成本：每条消息（美元，假设值）</label>
-        <input class="field" name="costPerMsg" type="number" step="0.0001" min="0" value="${s.costPerMsg}">
-        <label>连续使用提醒（分钟）</label>
-        <input class="field" name="remindMinutes" type="number" min="1" value="${s.remindMinutes}">
-        <button class="btn block" type="submit" style="margin-top:12px">保存偏好</button>
+        <h3>休息提醒</h3>
+        <label>连续使用提醒</label>
+        <select class="field" name="remindMinutes">
+          ${remindChoices.map(m => `<option value="${m}" ${m === currentRemind ? "selected" : ""}>每连续使用 ${m} 分钟提醒一次</option>`).join("")}
+        </select>
+        <button class="btn ghost block" type="submit" style="margin-top:12px">保存提醒设置</button>
       </form>
       <div class="card">
-        <h3>隐私、模拟资产与数据管理</h3>
+        <h3>隐私与体验管理</h3>
         <div class="pill-note" style="margin-bottom:12px">
-          · <b>模型服务</b>：AI 对话由平台统一托管提供，不会要求或保存你的第三方密钥。<br>
-          · <b>数据边界</b>：完整聊天记录仅存于本机浏览器；服务端仅保存脱敏行为统计、每日请求配额、自定义章节目标及你添加的角色记忆（记忆删除后不再召回）。<br>
-          · <b>模拟资产</b>：金币、充值、会员与应援均为内测验证模拟数值，无真实资金往来。
+          · <b>AI 服务</b>：角色均由 AI 扮演，对话由平台统一提供，无需自备密钥。<br>
+          · <b>隐私边界</b>：完整聊天记录仅存于本机浏览器；你添加的记忆支持随时编辑或删除（删除后不再召回）。<br>
+          · <b>内测说明</b>：当前内测期间，金币充值、会员与应援均不会产生真实扣款。
         </div>
-        <button class="btn ghost block" data-act="reset">清空本机所有数据，重新开始</button>
-        ${RuntimeConfig.values.accessGateEnabled ? `<button class="btn ghost block" data-act="logout-access" style="margin-top:8px">退出内测访问口令会话</button>` : ""}
+        <button class="btn ghost block" data-act="reset">清空本机体验数据</button>
+        ${RuntimeConfig.values.accessGateEnabled ? `<button class="btn ghost block" data-act="logout-access" style="margin-top:8px">退出内测访问</button>` : ""}
       </div>`;
+  },
+
+  settings() {
+    return this.me();
   },
 
   // ---------- 管理员全局看板（普通界面无入口，需后端管理员口令校验） ----------
@@ -396,7 +404,7 @@ const Views = {
         <tr><td>1. 访问用户</td><td>${f.visitors}</td><td>100%</td></tr>
         <tr><td>2. 进入角色主页</td><td>${f.characterViewUsers}</td><td>${f.characterViewRate}%</td></tr>
         <tr><td>3. 开始阅读章节</td><td>${f.readStartUsers}</td><td>${f.readStartRate}%</td></tr>
-        <tr><td>4. 阅读达到 45 秒</td><td>${f.read45sUsers}</td><td>${f.read45sRate}%</td></tr>
+        <tr><td>4. 阅读达到 5 秒</td><td>${f.read45sUsers}</td><td>${f.read45sRate}%</td></tr>
         <tr><td>5. 进入角色聊天</td><td>${f.chatEnterUsers}</td><td>${f.chatEnterRate}%</td></tr>
         <tr><td>6. 章节目标达成</td><td>${f.goalMetUsers}</td><td>${f.goalMetRate}%</td></tr>
         <tr><td>7. 三轮有效对话达成</td><td>${f.threeValidTurnsUsers}</td><td>${f.threeValidTurnsRate}%</td></tr>

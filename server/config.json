@@ -1,7 +1,7 @@
 {
   "host": "127.0.0.1",
   "port": 4173,
-  "minReadSeconds": 45,
+  "minReadSeconds": 5,
   "minValidTurns": 3,
   "freeDailyRequestLimit": 10,
   "memberDailyRequestLimit": 80,
