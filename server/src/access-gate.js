@@ -62,7 +62,7 @@ function renderAccessGateHtml() {
   <main class="box">
     <h1>心笺 · 封闭内测</h1>
     <p>欢迎参与心笺 7 天封闭内测。请输入受邀测试口令后进入。</p>
-    <div class="note">本产品仅面向 18 周岁以上成年人。所有角色均由 AI 扮演；真实对话采用自有 API Key（BYOK），站内金币与会员均为模拟体验数据，不涉及真实扣款。</div>
+    <div class="note">本产品仅面向 18 周岁以上成年人。所有角色均由 AI 扮演；AI 对话由平台统一提供，每日享免费体验额度；站内金币与会员均为模拟体验数据，不涉及真实扣款。</div>
     <form id="gateForm">
       <label for="accessCode">内测访问口令</label>
       <input id="accessCode" name="accessCode" type="password" required autocomplete="off" placeholder="请输入邀请口令">

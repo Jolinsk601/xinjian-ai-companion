@@ -3,33 +3,69 @@ const PROVIDERS = {
     id: "deepseek",
     label: "DeepSeek",
     endpoint: "https://api.deepseek.com/chat/completions",
-    models: ["deepseek-chat", "deepseek-reasoner"]
+    models: ["deepseek-chat", "deepseek-reasoner"],
+    envKeys: ["DEEPSEEK_API_KEY"]
   },
   openai: {
     id: "openai",
     label: "OpenAI（官方兼容接口）",
     endpoint: "https://api.openai.com/v1/chat/completions",
-    models: ["gpt-4.1-mini", "gpt-4o-mini"]
+    models: ["gpt-4.1-mini", "gpt-4o-mini"],
+    envKeys: ["OPENAI_API_KEY"]
   },
   siliconflow: {
     id: "siliconflow",
     label: "SiliconFlow（硅基流动）",
     endpoint: "https://api.siliconflow.cn/v1/chat/completions",
-    models: ["deepseek-ai/DeepSeek-V3", "Qwen/Qwen2.5-72B-Instruct"]
+    models: ["deepseek-ai/DeepSeek-V3", "Qwen/Qwen2.5-72B-Instruct"],
+    envKeys: ["SILICONFLOW_API_KEY"]
   }
 };
 
-function publicProviders() {
-  return Object.values(PROVIDERS).map(({ id, label, models }) => ({ id, label, models }));
+function rejectClientProvidedCredentials(input) {
+  if (!input || typeof input !== "object") return;
+  const forbiddenFields = ["apiKey", "api_key", "key", "secret", "token", "authorization"];
+  for (const field of forbiddenFields) {
+    if (Object.prototype.hasOwnProperty.call(input, field) && input[field] !== undefined && input[field] !== null && String(input[field]).trim() !== "") {
+      throw Object.assign(new Error("不再支持客户端传入 API Key，请使用平台托管模型服务"), {
+        status: 400,
+        code: "client_key_not_allowed"
+      });
+    }
+  }
 }
 
-function validateConnection(input) {
-  const provider = PROVIDERS[input && input.provider];
-  if (!provider) throw Object.assign(new Error("不支持的模型供应商"), { status: 400, code: "invalid_provider" });
-  const apiKey = String(input.apiKey || "").trim();
-  const model = String(input.model || "").trim();
-  if (apiKey.length < 8 || apiKey.length > 512) throw Object.assign(new Error("API Key 格式无效"), { status: 400, code: "invalid_api_key" });
-  if (!/^[A-Za-z0-9._:/-]{1,120}$/.test(model)) throw Object.assign(new Error("模型名称格式无效"), { status: 400, code: "invalid_model" });
+function resolveServerConnection(config = {}, env = process.env) {
+  const providerId = String((env && env.AI_PROVIDER) || config.provider || "deepseek").trim();
+  const provider = PROVIDERS[providerId];
+  if (!provider) {
+    throw Object.assign(new Error("服务端模型供应商配置无效"), {
+      status: 503,
+      code: "ai_service_unavailable"
+    });
+  }
+
+  const model = String((env && env.AI_MODEL) || config.model || (provider.models && provider.models[0]) || "").trim();
+  if (!/^[A-Za-z0-9._:/-]{1,120}$/.test(model)) {
+    throw Object.assign(new Error("服务端模型名称配置无效"), {
+      status: 503,
+      code: "ai_service_unavailable"
+    });
+  }
+
+  const candidateKeys = [
+    config.aiApiKey,
+    env && env.AI_API_KEY,
+    ...(provider.envKeys || []).map(keyName => env && env[keyName])
+  ];
+  const apiKey = candidateKeys.map(item => String(item || "").trim()).find(Boolean) || "";
+  if (apiKey.length < 8 || apiKey.length > 512) {
+    throw Object.assign(new Error("平台模型服务暂未配置，已自动切换为演示回复"), {
+      status: 503,
+      code: "ai_service_unavailable"
+    });
+  }
+
   return { provider, apiKey, model };
 }
 
@@ -52,10 +88,10 @@ async function callProvider({ provider, apiKey, model, messages, maxTokens, fetc
       });
     } catch (networkError) {
       if (networkError && networkError.name === "AbortError") throw networkError;
-      throw Object.assign(new Error("无法连接模型服务，请检查网络后重试"), { status: 502, code: "provider_network_error" });
+      throw Object.assign(new Error("无法连接模型服务，请稍后重试"), { status: 502, code: "provider_network_error" });
     }
     if (!response.ok) {
-      const error = new Error(response.status === 401 || response.status === 403 ? "API Key 无效或无权限" : `模型服务请求失败（${response.status}）`);
+      const error = new Error(response.status === 401 || response.status === 403 ? "平台模型服务鉴权失败" : `模型服务请求失败（${response.status}）`);
       error.status = 502;
       error.code = response.status === 401 || response.status === 403 ? "provider_auth_error" : "provider_error";
       throw error;
@@ -76,4 +112,9 @@ async function callProvider({ provider, apiKey, model, messages, maxTokens, fetc
   }
 }
 
-module.exports = { PROVIDERS, callProvider, publicProviders, validateConnection };
+module.exports = {
+  PROVIDERS,
+  callProvider,
+  rejectClientProvidedCredentials,
+  resolveServerConnection
+};

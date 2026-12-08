@@ -71,21 +71,28 @@ test("chapter progress rejects short and repeated turns but accepts meaningful t
   assert.equal(result.goalMet, true);
 });
 
-test("each character gets exactly five local demo turns", async () => {
+test("AI.reply calls hosted /api/chat without apiKey and falls back to labeled demo when service is unavailable", async () => {
   const context = await createPrototype();
+  let sentBody = null;
+  context.fetch = async (url, opts) => {
+    assert.equal(url, "/api/chat");
+    sentBody = JSON.parse(opts.body);
+    return { ok: false, status: 503, async json() { return { error: "ai_service_unavailable" }; } };
+  };
   const result = await vm.runInContext(`
     (async () => {
       const character = Store.character("lin");
-      for (let index = 0; index < 5; index += 1) await AI.reply(character, [], "你好");
-      let error = "";
-      try { await AI.reply(character, [], "第六轮"); } catch (caught) { error = caught.message; }
-      return { remaining: Store.demoRemaining("lin"), otherRemaining: Store.demoRemaining("xia"), error };
+      const r = await AI.reply(character, [], "你好");
+      const msgHtml = Views.msgHtml({ role: r.fallback ? "fallback" : "char", text: r.text });
+      return { r, msgHtml };
     })()
   `, context);
 
-  assert.equal(result.remaining, 0);
-  assert.equal(result.otherRemaining, 5);
-  assert.match(result.error, /5 轮演示体验已结束/);
+  assert.equal("apiKey" in sentBody, false);
+  assert.equal("provider" in sentBody, false);
+  assert.equal(result.r.fallback, true);
+  assert.equal(result.r.source, "demo");
+  assert.match(result.msgHtml, /演示回复（模型服务暂不可用兜底）/);
 });
 
 test("legacy API keys are removed from persistent local settings", async () => {
@@ -145,53 +152,33 @@ test("dashboard aggregates real tokens across deepseek, openai and siliconflow w
   assert.match(html, /<div class="v">255<\/div><div class="k">真实模型实际消耗 tokens<\/div>/);
 });
 
-test("frontend provider selector syncs from /api/providers", async () => {
+test("settings page removes BYOK entry and displays hosted AI quota", async () => {
   const context = await createPrototype();
-  context.fetch = async url => {
-    assert.equal(url, "/api/providers");
-    return {
-      ok: true,
-      async json() {
-        return {
-          providers: [
-            { id: "deepseek", label: "DeepSeek", models: ["deepseek-chat"] },
-            { id: "siliconflow", label: "SiliconFlow（硅基流动）", models: ["deepseek-ai/DeepSeek-V3"] }
-          ]
-        };
-      }
-    };
-  };
-
-  const html = await vm.runInContext(`
-    (async () => {
-      await AI.loadProviders();
-      return Views.settings();
-    })()
-  `, context);
-
-  assert.match(html, /SiliconFlow（硅基流动）/);
-  assert.match(html, /deepseek-ai\/DeepSeek-V3/);
-  assert.doesNotMatch(html, /gpt-4\.1-mini/);
+  const html = vm.runInContext(`Views.settings()`, context);
+  assert.doesNotMatch(html, /真实 AI 连接/);
+  assert.doesNotMatch(html, /请输入你自己的 API Key/);
+  assert.match(html, /AI 对话额度/);
+  assert.match(html, /平台已统一托管模型服务/);
 });
 
-test("demo turn limit and memory slots follow RuntimeConfig values", async () => {
+test("daily quota and memory slots follow RuntimeConfig values", async () => {
   const context = await createPrototype();
   const result = await vm.runInContext(`
     (async () => {
-      RuntimeConfig.values.demoTurnsPerCharacter = 3;
+      RuntimeConfig.values.freeDailyRequestLimit = 7;
+      RuntimeConfig.values.memberDailyRequestLimit = 60;
       RuntimeConfig.values.freeMemorySlots = 4;
       RuntimeConfig.values.memberMemorySlots = 18;
-      const character = Store.character("lin");
-      for (let index = 0; index < 3; index += 1) await AI.reply(character, [], "你好");
-      let error = "";
-      try { await AI.reply(character, [], "第四轮"); } catch (caught) { error = caught.message; }
+      const freeQuota = Store.quotaInfo();
       for (let index = 0; index < 6; index += 1) Store.addMemory("lin", "记忆条目" + index);
       const freeCount = Store.memories("lin").length;
       const memoryHtml = Views.memory(["lin"]);
       const chatHtml = Views.chat(["lin"]);
       Store.subscribe();
+      const memberQuota = Store.quotaInfo();
       return {
-        error,
+        freeQuota,
+        memberQuota,
         freeCount,
         memberSlots: Store.memorySlots(),
         memoryHtml,
@@ -200,11 +187,12 @@ test("demo turn limit and memory slots follow RuntimeConfig values", async () =>
     })()
   `, context);
 
-  assert.match(result.error, /3 轮演示体验已结束/);
+  assert.equal(result.freeQuota.limit, 7);
+  assert.equal(result.memberQuota.limit, 60);
   assert.equal(result.freeCount, 4);
   assert.equal(result.memberSlots, 18);
   assert.match(result.memoryHtml, /容量：4\/4，开通会员可扩容到 18 条/);
-  assert.match(result.chatHtml, /3 轮演示已结束/);
+  assert.match(result.chatHtml, /今日剩余 7\/7 条/);
 });
 
 test("creator studio exposes custom chapter goal inputs and normalizes local custom goals", async () => {

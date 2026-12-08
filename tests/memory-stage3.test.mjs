@@ -11,7 +11,7 @@ const { createAppServer } = require("../server/server.js");
 async function startMemoryServer(dataDir, extra = {}) {
   const server = createAppServer({
     dataDir,
-    config: { port: 0, ...(extra.config || {}) },
+    config: { port: 0, aiApiKey: "sk-server-mem-key",  ...(extra.config || {}) },
     fetchImpl: extra.fetchImpl
   });
   await new Promise((resolve, reject) => {
@@ -204,9 +204,6 @@ test("soft-deleted memory is never recalled across 3 consecutive chat turns", as
         method: "POST",
         headers,
         body: JSON.stringify({
-          provider: "deepseek",
-          model: "deepseek-chat",
-          apiKey: "sk-recall-test-key",
           charId: "lin",
           messages: [
             { role: "system", content: "你是林晏。" },
@@ -236,9 +233,6 @@ test("soft-deleted memory is never recalled across 3 consecutive chat turns", as
           method: "POST",
           headers,
           body: JSON.stringify({
-            provider: "deepseek",
-            model: "deepseek-chat",
-            apiKey: "sk-recall-test-key",
             charId: "lin",
             messages: [
               { role: "system", content: turn.sys },

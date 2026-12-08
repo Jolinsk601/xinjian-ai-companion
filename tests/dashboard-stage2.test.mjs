@@ -13,7 +13,7 @@ async function withDashboardServer(run, extra = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), "xinjian-dash-"));
   const server = createAppServer({
     dataDir,
-    config: { port: 0, ...(extra.config || {}) },
+    config: { port: 0, aiApiKey: "sk-server-dash-key", freeDailyRequestLimit: 1, memberDailyRequestLimit: 5,  ...(extra.config || {}) },
     fetchImpl: extra.fetchImpl
   });
   await new Promise((resolve, reject) => {
@@ -69,7 +69,7 @@ test("POST /api/events rejects server-only types and strips sensitive fields", a
       method: "POST",
       headers,
       body: JSON.stringify({
-        type: "byok_saved",
+        type: "quota_to_member_click",
         provider: "deepseek",
         model: "deepseek-chat",
         apiKey: "sk-never-persist-this-123456",
@@ -106,8 +106,6 @@ test("dashboard computes all 14 core metrics and valid-only creator earnings wit
       { type: "chapter_read_start", chapterId: "lin-1", charId: "lin", no: 1 },
       { type: "chapter_read_met", chapterId: "lin-1", charId: "lin", readSeconds: 45 },
       { type: "chat_enter", charId: "lin", chapterId: "lin-1" },
-      { type: "demo_chat_turn", charId: "lin" },
-      { type: "byok_saved", provider: "deepseek", model: "deepseek-chat" },
       { type: "memory_add", charId: "lin", category: "identity" },
       { type: "memory_add", charId: "lin", category: "preference" },
       { type: "memory_delete", charId: "lin", category: "preference" }
@@ -116,12 +114,15 @@ test("dashboard computes all 14 core metrics and valid-only creator earnings wit
       method: "POST",
       headers: { "content-type": "application/json", "x-client-id": "client_u1_full" },
       body: JSON.stringify({
-        provider: "deepseek",
-        model: "deepseek-chat",
-        apiKey: "sk-valid-user1-key",
         charId: "lin",
         messages: [{ role: "user", content: "我想喝一杯燕麦拿铁" }]
       })
+    });
+    // User 1 hits free daily limit (1), then subscribes -> counts toward quotaToMemberUsers
+    await fetch(`${baseUrl}/api/chat`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-client-id": "client_u1_full" },
+      body: JSON.stringify({ charId: "lin", messages: [{ role: "user", content: "再来一句" }] })
     });
     await fetch(`${baseUrl}/api/chapter/complete`, {
       method: "POST",
@@ -140,8 +141,13 @@ test("dashboard computes all 14 core metrics and valid-only creator earnings wit
       { type: "character_view", charId: "xia", creatorId: "c3" },
       { type: "chapter_read_start", chapterId: "xia-1", charId: "xia", no: 1 },
       { type: "chat_enter", charId: "xia", chapterId: "xia-1" },
-      { type: "demo_chat_turn", charId: "xia" }
     ]);
+    // User 1 hits free daily limit (1), then subscribes -> counts toward quotaToMemberUsers
+    await fetch(`${baseUrl}/api/chat`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-client-id": "client_u1_full" },
+      body: JSON.stringify({ charId: "lin", messages: [{ role: "user", content: "再来一句" }] })
+    });
     await fetch(`${baseUrl}/api/chapter/complete`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-client-id": "client_u2_turns" },
@@ -176,7 +182,7 @@ test("dashboard computes all 14 core metrics and valid-only creator earnings wit
     const recomputed = buildDashboard(rawEvents, { minValidTurns: 3 });
 
     assert.deepEqual(dash.funnel, recomputed.funnel);
-    assert.deepEqual(dash.byok, recomputed.byok);
+    assert.deepEqual(dash.quotaAndCost, recomputed.quotaAndCost);
     assert.deepEqual(dash.models, recomputed.models);
     assert.deepEqual(dash.memory, recomputed.memory);
     assert.deepEqual(dash.monetization, recomputed.monetization);
@@ -191,8 +197,11 @@ test("dashboard computes all 14 core metrics and valid-only creator earnings wit
     assert.equal(dash.funnel.threeValidTurnsRate, 25);
     assert.equal(dash.funnel.validChapterCompleteRate, 50);
     assert.equal(dash.funnel.nextChapterUnlockRate, 25);
-    assert.equal(dash.byok.apiKeyConfiguredRate, 25);
-    assert.equal(dash.byok.demoToByokRate, 50);
+    assert.equal(dash.quotaAndCost.freeQuotaExhaustedUsers, 1);
+    assert.equal(dash.quotaAndCost.quotaToMemberUsers, 1);
+    assert.equal(dash.quotaAndCost.quotaToMemberRate, 100);
+    assert.equal(dash.quotaAndCost.activeModelUsers, 1);
+    assert.equal(dash.quotaAndCost.avgCostPerUserRmb > 0, true);
     assert.equal(dash.models.totalCalls, 1);
     assert.equal(dash.models.successRate, 100);
     assert.equal(dash.models.totalTokens, 50);

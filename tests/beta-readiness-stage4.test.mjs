@@ -14,7 +14,7 @@ async function withStage4Server(run, extra = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), "xinjian-s4-"));
   const server = createAppServer({
     dataDir,
-    config: { port: 0, ...(extra.config || {}) },
+    config: { port: 0, aiApiKey: "sk-server-stage4-key",  ...(extra.config || {}) },
     fetchImpl: extra.fetchImpl
   });
   await new Promise((resolve, reject) => {
@@ -110,12 +110,21 @@ test("closed-beta access gate blocks unauthorized pages/APIs, sets HMAC HttpOnly
 test("provider gateway normalizes network failure, timeout, invalid key and unsafe output", async () => {
   const headers = { "content-type": "application/json", "x-client-id": "client_fault_0001" };
   const payload = {
-    provider: "deepseek",
-    model: "deepseek-chat",
-    apiKey: "sk-fault-test-key",
     charId: "lin",
     messages: [{ role: "user", content: "今天有点累，想喝杯热饮" }]
   };
+
+  // 0. Client-provided apiKey is rejected
+  await withStage4Server(async baseUrl => {
+    const res = await fetch(`${baseUrl}/api/chat`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ ...payload, apiKey: "sk-client-should-fail" })
+    });
+    const body = await res.json();
+    assert.equal(res.status, 400);
+    assert.equal(body.error, "client_key_not_allowed");
+  });
 
   // 1. Network disconnect
   await withStage4Server(async baseUrl => {
@@ -145,7 +154,7 @@ test("provider gateway normalizes network failure, timeout, invalid key and unsa
     const body = await res.json();
     assert.equal(res.status, 502);
     assert.equal(body.error, "provider_auth_error");
-    assert.match(body.message, /API Key 无效或无权限/);
+    assert.match(body.message, /平台模型服务鉴权失败/);
   }, { fetchImpl: async () => new Response("unauthorized", { status: 401 }) });
 
   // 4. Unsafe model output interception

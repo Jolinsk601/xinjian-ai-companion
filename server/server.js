@@ -1,7 +1,7 @@
 const fs = require("node:fs");
 const http = require("node:http");
 const path = require("node:path");
-const { callProvider, publicProviders, validateConnection } = require("./src/providers");
+const { callProvider, rejectClientProvidedCredentials, resolveServerConnection } = require("./src/providers");
 const { SEED_CHAPTER_CHAR, evaluateChapter } = require("./src/chapter-validation");
 const { createStorage } = require("./src/storage");
 const { createEventStore } = require("./src/events");
@@ -37,15 +37,28 @@ function loadConfig(overrides = {}) {
   const envPort = Number(process.env.PORT);
   const envAdminCode = String(process.env.ADMIN_ACCESS_CODE || "").trim();
   const envAccessCode = String(process.env.TEST_ACCESS_CODE || "").trim();
+  const envProvider = String(process.env.AI_PROVIDER || "").trim();
+  const envModel = String(process.env.AI_MODEL || "").trim();
+  const envApiKey = String(process.env.AI_API_KEY || "").trim();
+  const envFreeLimit = Number(process.env.FREE_DAILY_REQUEST_LIMIT);
+  const envMemberLimit = Number(process.env.MEMBER_DAILY_REQUEST_LIMIT);
+  const envGlobalLimit = Number(process.env.GLOBAL_DAILY_REQUEST_LIMIT);
   return {
     host: "127.0.0.1",
     adminAccessCode: "",
     testAccessCode: "",
+    aiApiKey: "",
     ...fileConfig,
     ...(envHost ? { host: envHost } : {}),
     ...(Number.isInteger(envPort) && envPort > 0 ? { port: envPort } : {}),
     ...(envAdminCode ? { adminAccessCode: envAdminCode } : {}),
     ...(envAccessCode ? { testAccessCode: envAccessCode } : {}),
+    ...(envProvider ? { provider: envProvider } : {}),
+    ...(envModel ? { model: envModel } : {}),
+    ...(envApiKey ? { aiApiKey: envApiKey } : {}),
+    ...(Number.isInteger(envFreeLimit) && envFreeLimit > 0 ? { freeDailyRequestLimit: envFreeLimit } : {}),
+    ...(Number.isInteger(envMemberLimit) && envMemberLimit > 0 ? { memberDailyRequestLimit: envMemberLimit } : {}),
+    ...(Number.isInteger(envGlobalLimit) && envGlobalLimit > 0 ? { globalDailyRequestLimit: envGlobalLimit } : {}),
     ...overrides
   };
 }
@@ -71,12 +84,11 @@ function sendHtml(response, status, html, extraHeaders = {}) {
 }
 
 function publicConfig(config) {
+  const freeDailyRequestLimit = Number(config.freeDailyRequestLimit) || Number(config.dailyRequestLimit) || 10;
+  const memberDailyRequestLimit = Number(config.memberDailyRequestLimit) || 80;
   const {
     minReadSeconds,
-    demoTurnsPerCharacter,
     minValidTurns,
-    dailyRequestLimit,
-    model,
     maxOutputTokens,
     historyTurns,
     freeMemorySlots,
@@ -84,10 +96,9 @@ function publicConfig(config) {
   } = config;
   return {
     minReadSeconds,
-    demoTurnsPerCharacter,
     minValidTurns,
-    dailyRequestLimit,
-    model,
+    freeDailyRequestLimit,
+    memberDailyRequestLimit,
     maxOutputTokens,
     historyTurns,
     freeMemorySlots,
@@ -278,11 +289,6 @@ function createAppServer(options = {}) {
         return sendJson(response, 200, publicConfig(config));
       }
 
-      if (url.pathname === "/api/providers") {
-        if (request.method !== "GET") return sendJson(response, 405, { error: "method_not_allowed" });
-        return sendJson(response, 200, { providers: publicProviders() });
-      }
-
       if (url.pathname === "/api/events") {
         if (request.method !== "POST") return sendJson(response, 405, { error: "method_not_allowed" });
         const clientId = requireClientId(request);
@@ -419,54 +425,60 @@ function createAppServer(options = {}) {
         return sendJson(response, 200, evaluation);
       }
 
-      if (url.pathname === "/api/provider/test" || url.pathname === "/api/chat") {
+      if (url.pathname === "/api/chat") {
         if (request.method !== "POST") return sendJson(response, 405, { error: "method_not_allowed" });
         const body = await readBody(request);
-        const connection = validateConnection(body);
-        const isTest = url.pathname === "/api/provider/test";
-        const messages = isTest
-          ? [{ role: "user", content: "请只回复：连接成功" }]
-          : validateMessages(body.messages);
-        const rawClientId = String(request.headers["x-client-id"] || "").trim();
-        const clientId = isTest
-          ? (/^[A-Za-z0-9_-]{8,80}$/.test(rawClientId) ? rawClientId : "anonymous")
-          : requireClientId(request);
+        rejectClientProvidedCredentials(body);
+        const clientId = requireClientId(request);
+        const messages = validateMessages(body.messages);
         const charId = String(body && body.charId || "").trim().slice(0, 80);
+        const isMember = Boolean(body && body.isMember);
 
-        let quota = null;
-        if (!isTest) {
-          const lastUser = [...messages].reverse().find(message => message.role === "user");
-          const crisisWords = ["自杀", "不想活", "想死", "轻生", "自残", "结束生命", "活着没意思"];
-          if (lastUser && crisisWords.some(word => lastUser.content.includes(word))) {
-            await eventStore.record({
-              type: "crisis_blocked",
-              clientId,
-              meta: { charId, source: "server" }
-            });
-            return sendJson(response, 422, { error: "crisis_blocked", message: "该消息需要显示危机支持信息" });
-          }
+        const lastUser = [...messages].reverse().find(message => message.role === "user");
+        const crisisWords = ["自杀", "不想活", "想死", "轻生", "自残", "结束生命", "活着没意思"];
+        if (lastUser && crisisWords.some(word => lastUser.content.includes(word))) {
+          await eventStore.record({
+            type: "crisis_blocked",
+            clientId,
+            meta: { charId, source: "server" }
+          });
+          return sendJson(response, 422, { error: "crisis_blocked", message: "该消息需要显示危机支持信息" });
+        }
 
-          quota = await usageStore.consumeDailyQuota(clientId, config.dailyRequestLimit);
-          if (!quota.allowed) {
-            await eventStore.record({
-              type: "chat_rate_limited",
-              clientId,
-              day: quota.day,
-              meta: {
-                charId,
-                provider: connection.provider.id,
-                model: connection.model,
-                ok: false,
-                status: 429,
-                errorCode: "daily_limit_reached"
-              }
-            });
-            return sendJson(response, 429, { error: "daily_limit_reached", limit: config.dailyRequestLimit });
-          }
+        const connection = resolveServerConnection(config, process.env);
+        const freeLimit = Number(config.freeDailyRequestLimit) || Number(config.dailyRequestLimit) || 10;
+        const memberLimit = Number(config.memberDailyRequestLimit) || 80;
+        const userLimit = isMember ? memberLimit : freeLimit;
+        const globalLimit = Number(config.globalDailyRequestLimit) || 2000;
+
+        const quota = await usageStore.consumeDailyQuota(clientId, userLimit, globalLimit);
+        if (!quota.allowed) {
+          const errorCode = quota.reason === "global_limit_reached" ? "global_limit_reached" : "daily_limit_reached";
+          await eventStore.record({
+            type: "chat_rate_limited",
+            clientId,
+            day: quota.day,
+            meta: {
+              charId,
+              provider: connection.provider.id,
+              model: connection.model,
+              member: isMember,
+              ok: false,
+              status: 429,
+              errorCode
+            }
+          });
+          return sendJson(response, 429, {
+            error: errorCode,
+            limit: userLimit,
+            used: quota.used,
+            remaining: quota.remaining,
+            isMember
+          });
         }
 
         const startedAt = Date.now();
-        const effectiveMessages = (!isTest && charId && memoryStore.hasAnyRecord(clientId, charId))
+        const effectiveMessages = (charId && memoryStore.hasAnyRecord(clientId, charId))
           ? injectActiveMemoriesIntoMessages(messages, memoryStore.listActive(clientId, charId))
           : messages;
 
@@ -474,18 +486,19 @@ function createAppServer(options = {}) {
           const result = await callProvider({
             ...connection,
             messages: effectiveMessages,
-            maxTokens: isTest ? 16 : config.maxOutputTokens,
+            maxTokens: config.maxOutputTokens,
             fetchImpl
           });
           const tokenCounts = extractTokenCounts(result.usage);
           await eventStore.record({
-            type: isTest ? "provider_test" : "chat_request",
+            type: "chat_request",
             clientId,
-            ...(quota ? { day: quota.day } : {}),
+            day: quota.day,
             meta: {
               ...(charId ? { charId } : {}),
               provider: connection.provider.id,
               model: connection.model,
+              member: isMember,
               ok: true,
               status: 200,
               latencyMs: Date.now() - startedAt,
@@ -497,17 +510,24 @@ function createAppServer(options = {}) {
             provider: connection.provider.id,
             model: connection.model,
             text: result.text,
-            usage: result.usage
+            usage: result.usage,
+            quota: {
+              used: quota.used,
+              limit: userLimit,
+              remaining: quota.remaining,
+              isMember
+            }
           });
         } catch (providerError) {
           await eventStore.record({
-            type: isTest ? "provider_test" : "chat_request",
+            type: "chat_request",
             clientId,
-            ...(quota ? { day: quota.day } : {}),
+            day: quota.day,
             meta: {
               ...(charId ? { charId } : {}),
               provider: connection.provider.id,
               model: connection.model,
+              member: isMember,
               ok: false,
               status: providerError.status || 502,
               errorCode: providerError.code || "provider_error",

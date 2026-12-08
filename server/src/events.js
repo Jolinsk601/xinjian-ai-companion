@@ -36,7 +36,8 @@ const ALLOWED_META_BOOLEANS = new Set([
   "eligible",
   "readMet",
   "goalMet",
-  "member"
+  "member",
+  "fallback"
 ]);
 
 const FORBIDDEN_KEY_PATTERN = /^(?:api[_-]?key|key|secret|password|passcode|authorization|bearer|(?:admin|test)?[_-]?access[_-]?code|token|messages?|content|text|body|prompt|reply|user[_-]?turns|valid[_-]?texts|memor(?:y|ies)|memory[_-]?text|raw|input|output)$/i;
@@ -113,7 +114,7 @@ function recomputeFromEvents(events = []) {
       dailyRequests[day][clientId] = (dailyRequests[day][clientId] || 0) + 1;
     }
 
-    if (type === "chat_request" || type === "provider_test") {
+    if (type === "chat_request") {
       const providerId = meta.provider || "unknown";
       const bucket = providerStats[providerId] || (providerStats[providerId] = {
         requests: 0,
@@ -196,8 +197,8 @@ const CLIENT_EVENT_TYPES = new Set([
   "chapter_read_met",
   "chat_enter",
   "demo_chat_turn",
-  "byok_saved",
-  "byok_cleared",
+  "fallback_demo_turn",
+  "quota_to_member_click",
   "chapter_unlock",
   "creator_support",
   "subscribe",

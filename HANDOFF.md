@@ -15,8 +15,8 @@
 
 - 产品原型主流程；
 - Node 同源静态服务和 API；
-- DeepSeek / OpenAI / SiliconFlow 预设白名单 BYOK（纯用户自有 Key，无平台兜底 Key）；
-- 每角色可配置本地演示轮数（默认 5 轮）；
+- DeepSeek / OpenAI / SiliconFlow 内部供应商适配（服务端环境变量托管 Key 与模型，禁止客户端传入 Key）；
+- 分层每日对话额度（普通用户默认 10 条/天、会员 80 条/天、全局总上限 2000 条/天），模型不可用时自动切换“演示回复”兜底；
 - 45 秒有效阅读；
 - 章节关键词目标和有效对话判定；
 - 服务端章节完成判定与自定义章节目标（按 `clientId + chapterId` 隔离持久化）；
@@ -54,7 +54,7 @@
 | 每角色演示轮数 | 5 |
 | 最低有效阅读时间 | 45 秒 |
 | 最低有效聊天轮数 | 3 |
-| BYOK 每日服务端请求上限 | 40 |
+| 普通用户/会员/全局每日请求上限 | 10 / 80 / 2000 |
 | 默认模型 | `deepseek-chat` |
 | 最大输出 | 300 tokens |
 | 注入历史 | 最近 8 轮（服务端配置；当前前端最多发送 16 条历史消息） |
@@ -81,7 +81,6 @@ npm start
 
 - `GET /api/health`
 - `GET /api/config`
-- `GET /api/providers`
 
 测试：
 
@@ -118,7 +117,7 @@ npm run check
 ├── server/
 │   ├── server.js             # HTTP 服务和 API 路由
 │   ├── config.json           # 冻结参数
-│   ├── .env.example          # 环境变量模板（HOST、PORT、ADMIN_ACCESS_CODE、TEST_ACCESS_CODE，纯 BYOK）
+│   ├── .env.example          # 环境变量模板（HOST、PORT、ADMIN_ACCESS_CODE、TEST_ACCESS_CODE、AI_PROVIDER、AI_MODEL、AI_API_KEY）
 │   ├── data/                     # Git 忽略运行数据（events.jsonl / usage.json / custom-chapters.json）
 │   ├── scripts/
 │   │   ├── backup.js             # 带 SHA-256 清单校验的数据快照备份脚本
@@ -129,7 +128,7 @@ npm run check
 │       ├── chapter-validation.js # 服务端章节目标和有效解锁计算
 │       ├── storage.js            # 单进程写队列、.tmp 原子替换、.bak 损坏恢复与容量裁剪
 │       ├── events.js             # 双重脱敏事件记录、客户端事件白名单与原始事件零误差复算
-│       ├── usage.js              # 每日 BYOK 配额、章节达标与自定义章节目标持久化
+│       ├── usage.js              # 每日用户/全局配额、章节达标与自定义章节目标持久化
 │       ├── dashboard.js          # 管理员常量时间鉴权与 14 项核心指标/有效解锁分成聚合
 │       ├── memory.js             # 按 clientId+charId 隔离的记忆 CRUD、软删除与召回过滤
 │       └── access-gate.js        # 封闭内测邀请口令门禁、HMAC Cookie 与防爆破限流
@@ -199,11 +198,7 @@ data.js → config.js → valid.js → store.js → ai.js → views.js → app.j
 
 返回可公开内测参数，不返回 Key、访问口令或供应商地址。
 
-### `GET /api/providers`
-
 返回供应商 ID、名称和推荐模型，不返回服务端 endpoint。
-
-### `POST /api/provider/test`
 
 ```json
 {
@@ -315,7 +310,7 @@ Content-Type: application/json
 服务端持久状态位于 `server/data/`（Git 忽略，静态文件服务已显式拦截 `/server/` 与隐藏文件访问）：
 
 - `events.jsonl`：单行 JSON 事件流（含请求耗时、Token、状态码、章节校验结果，严格剔除 API Key、聊天原文、危机原文、`userTurns` 和记忆正文；支持行数与体积自动裁剪）；
-- `usage.json`：按上海自然日持久化的 BYOK 请求计数与各 `clientId` 的章节完成快照（写前备份 `.bak`，损坏时自动隔离 `.corrupt.*` 并回退恢复）；
+- `usage.json`：按上海自然日持久化的 平台 AI 请求计数与各 `clientId` 的章节完成快照（写前备份 `.bak`，损坏时自动隔离 `.corrupt.*` 并回退恢复）；
 - `custom-chapters.json`：按 `clientId + chapterId` 绑定的创作者自定义章节目标关键词；
 - `memories.json`：按 `clientId + charId` 隔离的用户长期记忆与软删除审计状态（正文不进 `events.jsonl`）。
 

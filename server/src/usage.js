@@ -97,17 +97,34 @@ function createUsageStore(storage, options = {}) {
     return (usage.dailyRequests[day] && usage.dailyRequests[day][clientId]) || 0;
   }
 
-  async function consumeDailyQuota(clientId, limit, day = shanghaiDay()) {
+  function getGlobalDailyUsed(day = shanghaiDay()) {
+    const dayBucket = usage.dailyRequests[day];
+    if (!dayBucket || typeof dayBucket !== "object") return 0;
+    return Object.values(dayBucket).reduce((sum, count) => sum + (Number(count) || 0), 0);
+  }
+
+  async function consumeDailyQuota(clientId, limit, globalLimit = Infinity, day = shanghaiDay()) {
+    if (typeof globalLimit === "string") { day = globalLimit; globalLimit = Infinity; }
     const used = getDailyUsed(clientId, day);
+    const globalUsed = getGlobalDailyUsed(day);
+    if (Number.isFinite(globalLimit) && globalLimit > 0 && globalUsed >= globalLimit) {
+      return { allowed: false, reason: "global_limit_reached", used, remaining: Math.max(0, limit - used), globalUsed, day };
+    }
     if (used >= limit) {
-      return { allowed: false, used, remaining: 0, day };
+      return { allowed: false, reason: "daily_limit_reached", used, remaining: 0, globalUsed, day };
     }
     usage.dailyRequests[day] = usage.dailyRequests[day] || {};
     usage.dailyRequests[day][clientId] = used + 1;
     pruneOldDailyRequests(usage.dailyRequests);
     usage.updatedAt = Date.now();
     await storage.writeJsonAtomic(USAGE_FILE, usage);
-    return { allowed: true, used: used + 1, remaining: Math.max(0, limit - (used + 1)), day };
+    return {
+      allowed: true,
+      used: used + 1,
+      remaining: Math.max(0, limit - (used + 1)),
+      globalUsed: globalUsed + 1,
+      day
+    };
   }
 
   async function recordChapterCompletion(clientId, chapterId, evaluation, extra = {}) {
@@ -165,6 +182,7 @@ function createUsageStore(storage, options = {}) {
 
   return {
     getDailyUsed,
+    getGlobalDailyUsed,
     consumeDailyQuota,
     recordChapterCompletion,
     getChapterCompletions,

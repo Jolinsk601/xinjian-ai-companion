@@ -1,6 +1,6 @@
 # 心笺 7 天封闭内测部署与种子用户手册
 
-> 适用阶段：10–20 名成年受邀用户、7 天封闭内测 MVP（纯 BYOK + 模拟资产）
+> 适用阶段：10–20 名成年受邀用户、7 天封闭内测 MVP（平台托管 AI + 分层额度 + 模拟资产）
 
 ## 1. 部署拓扑建议
 
@@ -71,17 +71,17 @@ npm run restore -- backups/backup-20261205T000000Z-xxxx
 
 ## 3. 开测前真实供应商冒烟（3 条命令）
 
-为遵守“密钥不进源码、日志或 AI 上下文”的安全规范，请在您本机终端用自有测试 Key 各跑一次真实连通冒烟：
+为遵守“密钥不进源码、日志或前端”的安全规范，请在服务端环境变量中配置平台 Key，并先在本机终端跑一次真实连通冒烟：
 
 ```bash
 # 1. DeepSeek
-PROVIDER=deepseek MODEL=deepseek-chat API_KEY=sk-xxx npm run smoke:provider
+AI_PROVIDER=deepseek AI_MODEL=deepseek-chat AI_API_KEY=sk-xxx npm run smoke:provider
 
 # 2. OpenAI 官方接口
-PROVIDER=openai MODEL=gpt-4.1-mini API_KEY=sk-xxx npm run smoke:provider
+AI_PROVIDER=openai AI_MODEL=gpt-4.1-mini AI_API_KEY=sk-xxx npm run smoke:provider
 
 # 3. SiliconFlow（硅基流动）
-PROVIDER=siliconflow MODEL=deepseek-ai/DeepSeek-V3 API_KEY=sk-xxx npm run smoke:provider
+AI_PROVIDER=siliconflow AI_MODEL=deepseek-ai/DeepSeek-V3 AI_API_KEY=sk-xxx npm run smoke:provider
 ```
 
 ---
@@ -98,6 +98,5 @@ PROVIDER=siliconflow MODEL=deepseek-ai/DeepSeek-V3 API_KEY=sk-xxx npm run smoke:
 > - **内测口令**：`<TEST_ACCESS_CODE>`（请勿外传）
 > - **怎么玩**：
 >   1. 仅限 **18 岁以上**成年人参与；站内所有角色均由 AI 扮演，不是真人。
->   2. 每个角色自带 **5 轮免费预设演示对话**；阅读满 45 秒并在对话中完成章节目标（或 3 轮有效互动）即可开放下一章。
->   3. 想体验无限自由角色对话，请进入「**设置 → 真实 AI 连接**」，选择 **DeepSeek / SiliconFlow / OpenAI** 并填入你自己的 API Key（Key 只留在你当前浏览器标签页，关闭即清，服务器绝不保存；Token 费用由对应模型平台收取）。
+>   2. 无需自己配置 API Key，直接进入角色对话即可使用平台托管 AI（普通用户每日享免费体验额度，开通模拟会员可提升每日额度）；阅读满 45 秒并在对话中完成章节目标（或 3 轮有效互动）即可开放下一章。
 >   4. 站内赠送金币、模拟充值、会员与应援**全部是内测模拟数值，不会产生任何真实扣款**，请放心点击体验！

@@ -4,18 +4,28 @@ const path = require("node:path");
 const { createAppServer } = require("../server");
 
 async function main() {
-  const provider = String(process.env.PROVIDER || "deepseek").trim();
-  const model = String(process.env.MODEL || "").trim();
-  const apiKey = String(process.env.API_KEY || "").trim();
+  const provider = String(process.env.AI_PROVIDER || process.env.PROVIDER || "deepseek").trim();
+  const model = String(process.env.AI_MODEL || process.env.MODEL || "deepseek-chat").trim();
+  const apiKey = String(
+    process.env.AI_API_KEY
+    || process.env.API_KEY
+    || process.env.DEEPSEEK_API_KEY
+    || process.env.OPENAI_API_KEY
+    || process.env.SILICONFLOW_API_KEY
+    || ""
+  ).trim();
 
   if (!apiKey || !model) {
-    console.error("用法：PROVIDER=deepseek MODEL=deepseek-chat API_KEY=sk-... npm run smoke:provider");
-    console.error("说明：密钥仅在当前进程内存中使用，不会写入任何文件或日志。");
+    console.error("用法：AI_PROVIDER=deepseek AI_MODEL=deepseek-chat AI_API_KEY=sk-... npm run smoke:provider");
+    console.error("说明：密钥仅由服务端进程读取并在内存中使用，不会写入任何文件或日志。");
     process.exit(1);
   }
 
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "xinjian-smoke-"));
-  const server = createAppServer({ dataDir, config: { port: 0 } });
+  const server = createAppServer({
+    dataDir,
+    config: { port: 0, provider, model, aiApiKey: apiKey }
+  });
   await new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", resolve);
@@ -24,24 +34,10 @@ async function main() {
 
   try {
     const t0 = Date.now();
-    const testRes = await fetch(`${baseUrl}/api/provider/test`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ provider, model, apiKey })
-    });
-    const testBody = await testRes.json();
-    if (!testRes.ok) {
-      throw new Error(`连接测试失败 (${testRes.status}): ${testBody.message || testBody.error}`);
-    }
-
-    const t1 = Date.now();
     const chatRes = await fetch(`${baseUrl}/api/chat`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-client-id": "client_smoke_check" },
       body: JSON.stringify({
-        provider,
-        model,
-        apiKey,
         charId: "lin",
         messages: [
           { role: "system", content: "你是林晏，深夜咖啡馆店长，说话温和简短，不超过30字。" },
@@ -58,9 +54,9 @@ async function main() {
       ok: true,
       provider: chatBody.provider,
       model: chatBody.model,
-      testLatencyMs: t1 - t0,
-      chatLatencyMs: Date.now() - t1,
+      chatLatencyMs: Date.now() - t0,
       usage: chatBody.usage,
+      quota: chatBody.quota,
       sampleReplyLength: String(chatBody.text || "").length
     }, null, 2));
   } finally {

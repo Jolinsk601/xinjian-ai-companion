@@ -1,58 +1,6 @@
-// AI 回复：5 轮本地演示，或通过同源薄服务使用用户自己的 API Key。
-const AI_SESSION_KEY = "xinjian_ai_connection_v1";
-
+// AI 回复：由同源服务端统一托管模型与密钥；仅在模型服务不可用时回退到本地演示回复并明确标注。
 const AI = {
-  providers: [
-    { id: "deepseek", label: "DeepSeek", models: ["deepseek-chat", "deepseek-reasoner"] },
-    { id: "openai", label: "OpenAI（官方兼容接口）", models: ["gpt-4.1-mini", "gpt-4o-mini"] },
-    { id: "siliconflow", label: "SiliconFlow（硅基流动）", models: ["deepseek-ai/DeepSeek-V3", "Qwen/Qwen2.5-72B-Instruct"] }
-  ],
-
-  async loadProviders() {
-    try {
-      const response = await fetch("/api/providers", { cache: "no-store" });
-      if (!response.ok) return this.providers;
-      const body = await response.json();
-      if (body && Array.isArray(body.providers) && body.providers.length) {
-        this.providers = body.providers;
-      }
-    } catch (error) { /* 使用本地预设供应商列表 */ }
-    return this.providers;
-  },
-
   isCrisis(text) { return SEED.crisisWords.some(word => text.includes(word)); },
-
-  connection() {
-    try {
-      const value = JSON.parse(sessionStorage.getItem(AI_SESSION_KEY) || "null");
-      if (value && value.apiKey && value.provider && value.model) return value;
-    } catch (error) { /* 无效会话配置按未连接处理 */ }
-    return null;
-  },
-
-  hasConnection() { return !!this.connection(); },
-
-  saveConnection(connection) {
-    sessionStorage.setItem(AI_SESSION_KEY, JSON.stringify({
-      provider: connection.provider,
-      model: connection.model,
-      apiKey: connection.apiKey
-    }));
-  },
-
-  clearConnection() { sessionStorage.removeItem(AI_SESSION_KEY); },
-  provider(id) { return this.providers.find(item => item.id === id) || this.providers[0]; },
-
-  async testConnection(connection) {
-    const response = await fetch("/api/provider/test", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(connection)
-    });
-    const body = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(body.message || "连接测试失败");
-    return body;
-  },
 
   extractMemories(text) {
     const pattern = /(我叫[^，。！？,.!?\s]{1,10}|我是[^，。！？,.!?]{2,16}|我(?:很|最|超)?喜欢[^，。！？,.!?]{1,16}|我(?:不喜欢|讨厌|怕)[^，。！？,.!?]{1,16}|我在[^，。！？,.!?]{2,16}(?:工作|上班|读书|上学)|我的生日是[^，。！？,.!?]{2,10})/g;
@@ -91,14 +39,6 @@ const AI = {
   },
 
   async reply(char, history, userText) {
-    const connection = this.connection();
-    if (!connection) {
-      if (Store.demoRemaining(char.id) <= 0) throw new Error(`本角色的 ${Store.demoLimit()} 轮演示体验已结束`);
-      await new Promise(resolve => setTimeout(resolve, 350 + Math.random() * 350));
-      Store.completeDemoTurn(char.id);
-      return { text: this.demoReply(char, userText), source: "demo" };
-    }
-
     const chapterId = Store.state.currentChapter[char.id];
     const chapter = chapterId ? Store.chapter(chapterId) : null;
     const messages = [{ role: "system", content: this.systemPrompt(char, chapter, Store.memories(char.id)) }];
@@ -107,16 +47,67 @@ const AI = {
       if (message.role === "char") messages.push({ role: "assistant", content: message.text });
     });
 
-    const response = await fetch("/api/chat", {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-client-id": Store.state.clientId },
-      body: JSON.stringify({ ...connection, charId: char.id, messages })
-    });
+    let response;
+    try {
+      response = await fetch("/api/chat", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-client-id": Store.state.clientId },
+        body: JSON.stringify({
+          charId: char.id,
+          isMember: Store.isMember(),
+          messages
+        })
+      });
+    } catch (networkError) {
+      await new Promise(resolve => setTimeout(resolve, 250));
+      return {
+        text: this.demoReply(char, userText),
+        source: "demo",
+        fallback: true,
+        fallbackReason: "network_error"
+      };
+    }
+
     const body = await response.json().catch(() => ({}));
     if (!response.ok) {
-      if (body.error === "daily_limit_reached") throw new Error("今日真实模型请求已达到服务端上限");
-      throw new Error(body.message || "真实模型请求失败，请检查配置后重试");
+      if (response.status === 429) {
+        const err = new Error(
+          body.error === "global_limit_reached"
+            ? "今日平台总对话额度已达上限，请明天再试"
+            : (body.isMember ? "今日会员对话额度已达上限，明天自动恢复" : "今日免费对话额度已用完")
+        );
+        err.code = body.error || "daily_limit_reached";
+        err.limit = body.limit;
+        err.isMember = Boolean(body.isMember);
+        throw err;
+      }
+      if (response.status === 422) {
+        const err = new Error(body.message || "该消息需要显示危机支持信息");
+        err.code = body.error || "crisis_blocked";
+        throw err;
+      }
+      if (response.status >= 500 || body.error === "ai_service_unavailable") {
+        await new Promise(resolve => setTimeout(resolve, 250));
+        return {
+          text: this.demoReply(char, userText),
+          source: "demo",
+          fallback: true,
+          fallbackReason: body.error || "service_unavailable"
+        };
+      }
+      throw new Error(body.message || "对话请求失败，请稍后重试");
     }
-    return { text: body.text, source: body.provider, usage: body.usage, model: body.model };
+
+    if (body.quota && typeof Store.updateQuota === "function") {
+      Store.updateQuota(body.quota);
+    }
+    return {
+      text: body.text,
+      source: body.provider || "server",
+      usage: body.usage,
+      model: body.model,
+      quota: body.quota || null,
+      fallback: false
+    };
   }
 };

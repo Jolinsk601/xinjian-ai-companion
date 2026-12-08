@@ -187,16 +187,39 @@ const Store = {
     return this.chapters(ch.charId).find(item => item.no === ch.no - 1) || null;
   },
 
-  demoLimit() {
-    const raw = typeof RuntimeConfig !== "undefined" && RuntimeConfig.values ? RuntimeConfig.values.demoTurnsPerCharacter : undefined;
+  dailyQuotaLimit() {
+    const cfg = typeof RuntimeConfig !== "undefined" && RuntimeConfig.values ? RuntimeConfig.values : {};
+    const raw = this.isMember() ? cfg.memberDailyRequestLimit : cfg.freeDailyRequestLimit;
     const configured = Number(raw);
-    return Number.isInteger(configured) && configured >= 0 ? configured : 5;
+    return Number.isInteger(configured) && configured > 0 ? configured : (this.isMember() ? 80 : 10);
   },
-  demoUsed(charId) { return this.state.demoTurns[charId] || 0; },
-  demoRemaining(charId) { return Math.max(0, this.demoLimit() - this.demoUsed(charId)); },
-  completeDemoTurn(charId) {
-    const limit = this.demoLimit();
-    this.state.demoTurns[charId] = Math.min(limit, this.demoUsed(charId) + 1);
+  quotaInfo() {
+    const limit = this.dailyQuotaLimit();
+    const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai" }).format(new Date());
+    const saved = this.state.dailyQuota && this.state.dailyQuota.day === today ? this.state.dailyQuota : { day: today, used: 0 };
+    const used = Math.max(0, Number(saved.used) || 0);
+    return {
+      day: today,
+      used,
+      limit,
+      remaining: Math.max(0, limit - used),
+      isMember: this.isMember()
+    };
+  },
+  updateQuota(quota) {
+    if (!quota || typeof quota !== "object") return;
+    const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai" }).format(new Date());
+    this.state.dailyQuota = {
+      day: today,
+      used: Math.max(0, Number(quota.used) || 0),
+      limit: Math.max(1, Number(quota.limit) || this.dailyQuotaLimit())
+    };
+    this.save();
+  },
+  markQuotaExhausted() {
+    const limit = this.dailyQuotaLimit();
+    const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai" }).format(new Date());
+    this.state.dailyQuota = { day: today, used: limit, limit };
     this.save();
   },
 

@@ -14,7 +14,7 @@ const { createUsageStore } = require("../server/src/usage.js");
 async function startServerOnDir(dataDir, extra = {}) {
   const server = createAppServer({
     dataDir,
-    config: { port: 0, ...(extra.config || {}) },
+    config: { port: 0, aiApiKey: "sk-server-persist-key",  ...(extra.config || {}) },
     fetchImpl: extra.fetchImpl
   });
   await new Promise((resolve, reject) => {
@@ -29,7 +29,7 @@ async function startServerOnDir(dataDir, extra = {}) {
   };
 }
 
-test("daily BYOK quota, chapter completions and custom chapter goals survive server restart with clientId isolation", async () => {
+test("daily free/member/global quota, chapter completions and custom chapter goals survive server restart with clientId isolation", async () => {
   const dataDir = mkdtempSync(join(tmpdir(), "xinjian-persist-"));
   const mockProvider = async () => new Response(JSON.stringify({
     choices: [{ message: { content: "好的，一起去吃拉面！" } }],
@@ -38,7 +38,7 @@ test("daily BYOK quota, chapter completions and custom chapter goals survive ser
 
   try {
     const first = await startServerOnDir(dataDir, {
-      config: { dailyRequestLimit: 2 },
+      config: { freeDailyRequestLimit: 2, memberDailyRequestLimit: 4, globalDailyRequestLimit: 10 },
       fetchImpl: mockProvider
     });
     const creatorHeaders = { "content-type": "application/json", "x-client-id": "client_creator_01" };
@@ -92,9 +92,6 @@ test("daily BYOK quota, chapter completions and custom chapter goals survive ser
 
     // 3. Exhaust 2 daily BYOK requests
     const chatPayload = {
-      provider: "deepseek",
-      model: "deepseek-chat",
-      apiKey: "sk-restart-secret-key",
       charId: "xia",
       messages: [{ role: "user", content: "中午去吃什么好呢" }]
     };
@@ -116,7 +113,7 @@ test("daily BYOK quota, chapter completions and custom chapter goals survive ser
 
     // 4. Start a fresh server instance on the same dataDir (simulating process restart)
     const second = await startServerOnDir(dataDir, {
-      config: { dailyRequestLimit: 2 },
+      config: { freeDailyRequestLimit: 2, memberDailyRequestLimit: 4, globalDailyRequestLimit: 10 },
       fetchImpl: mockProvider
     });
     try {

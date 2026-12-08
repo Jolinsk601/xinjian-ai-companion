@@ -3,7 +3,7 @@ const $ = s => document.querySelector(s);
 
 const CLIENT_REPORTABLE_EVENTS = new Set([
   "visit", "age_confirm", "character_view", "chapter_read_start", "chapter_read_met",
-  "chat_enter", "demo_chat_turn", "byok_saved", "byok_cleared", "unlock", "chapter_unlock",
+  "chat_enter", "fallback_demo_turn", "quota_to_member_click", "unlock", "chapter_unlock",
   "support", "creator_support", "subscribe", "unsubscribe", "recharge",
   "crisis_shown", "time_reminder",
   "creator_publish_character", "creator_publish_chapter"
@@ -63,7 +63,6 @@ const App = {
     }
     if (name === "chat") {
       this.scrollChat();
-      this.maybePromptDemo(parts[1]);
     }
     if (name === "settings" && query.focus === "ai") {
       const section = $("#ai-settings");
@@ -114,32 +113,10 @@ const App = {
   modal(html) { const m = $("#modal"); m.innerHTML = `<div class="box">${html}</div>`; m.classList.remove("hidden"); },
   closeModal() { $("#modal").classList.add("hidden"); },
 
-  maybePromptDemo(charId) {
-    if (AI.hasConnection() || this._demoPrompted === charId) return;
-    const c = Store.character(charId);
-    if (!c) return;
-    this._demoPrompted = charId;
-    const demoLimit = Store.demoLimit();
-    if (Store.demoRemaining(charId) <= 0) {
-      this.modal(`<h3>本角色的演示体验已结束</h3>
-        <p class="soft">你已经完成了 ${demoLimit} 轮本地演示对话。添加自己的 API Key 后，即可继续使用真实 AI 与 ${esc(c.name)} 对话。</p>
-        <div class="row" style="margin-top:16px"><a class="btn" href="#/settings?focus=ai" data-act="close">添加我的 API Key</a>
-        <a class="btn ghost" href="#/character/${c.id}" data-act="close">返回角色主页</a></div>`);
-      return;
-    }
-    this.modal(`<h3>当前为演示体验</h3>
-      <p class="soft">当前尚未配置模型 API Key。你可以先与「${esc(c.name)}」进行 ${demoLimit} 轮本地演示对话。演示回复来自预设内容，不会调用真实 AI，也不会产生模型费用。</p>
-      <div class="pill-note">如需体验完整的角色对话，请添加你自己的 API Key；如果不清楚如何配置，可以联系管理员获取帮助。</div>
-      <div class="row wrap" style="margin-top:16px"><button class="btn" data-act="start-demo">先体验 ${demoLimit} 轮</button>
-      <a class="btn ghost" href="#/settings?focus=ai" data-act="close">添加我的 API Key</a>
-      <a class="muted" href="#/character/${c.id}" data-act="close">暂不体验</a></div>`);
-  },
-
   // ---------- 聊天 ----------
   async send(charId, text) {
     const c = Store.character(charId);
     if (!text.trim() || this._busy) return;
-    if (!AI.hasConnection() && Store.demoRemaining(charId) <= 0) { this.toast(`本角色的 ${Store.demoLimit()} 轮演示体验已结束`); return; }
     this._busy = true;
     Store.addMessage(charId, "user", text);
 
@@ -165,12 +142,12 @@ const App = {
 
     try {
       const r = await AI.reply(c, Store.chat(charId), text);
-      Store.addMessage(charId, "char", r.text);
+      Store.addMessage(charId, r.fallback ? "fallback" : "char", r.text);
       const tokens = r.usage
         ? (r.usage.total_tokens ?? ((r.usage.prompt_tokens || 0) + (r.usage.completion_tokens || 0)))
         : 0;
-      Store.track("message", { charId, source: r.source, model: r.model || "demo", tokens });
-      if (r.source === "demo") Store.track("demo_chat_turn", { charId });
+      Store.track("message", { charId, source: r.source, model: r.model || "demo", tokens, fallback: Boolean(r.fallback) });
+      if (r.fallback) Store.track("fallback_demo_turn", { charId });
       const chapterId = Store.state.currentChapter[charId];
       const chapter = chapterId ? Store.chapter(chapterId) : null;
       if (chapter) {
@@ -178,7 +155,22 @@ const App = {
         await this.verifyChapter(chapter);
       }
     } catch (error) {
-      Store.addMessage(charId, "system", "真实 AI 请求失败：" + error.message);
+      if (error && error.code === "daily_limit_reached") {
+        Store.markQuotaExhausted();
+        const memberLimit = RuntimeConfig.values.memberDailyRequestLimit || 80;
+        if (!Store.isMember()) {
+          this.modal(`<h3>今日免费对话额度已用完</h3>
+            <p class="soft">普通用户每日可免费对话 ${error.limit || Store.dailyQuotaLimit()} 条。开通会员后可提升至每日 ${memberLimit} 条。</p>
+            <div class="row" style="margin-top:16px">
+              <a class="btn" href="#/wallet" data-act="quota-upgrade">去开通会员</a>
+              <button class="btn ghost" data-act="close">明天再来</button>
+            </div>`);
+        } else {
+          Store.addMessage(charId, "system", error.message);
+        }
+      } else {
+        Store.addMessage(charId, "system", "对话请求失败：" + error.message);
+      }
       Store.track("message_error", { charId, reason: error.message });
     }
     this._busy = false;
@@ -371,17 +363,6 @@ const App = {
       return;
     }
     if (Store.isUnlocked(ch)) { location.hash = "#/chapter/" + id; return; }
-    const c = Store.character(ch.charId);
-    if (!forceUnlock && ch.price > 0 && !AI.hasConnection() && Store.demoRemaining(ch.charId) <= 0) {
-      this.modal(`
-        <h3>建议先配置 API Key 再解锁第 ${ch.no} 章</h3>
-        <p class="soft">你与「${esc(c ? c.name : "")}」的 ${Store.demoLimit()} 轮本地演示对话已全部用完。现在解锁虽可阅读本章剧情，但进入本章对话需要先配置你自己的 API Key。</p>
-        <div class="row wrap" style="margin-top:16px">
-          <a class="btn" href="#/settings?focus=ai" data-act="close">先去添加 API Key</a>
-          <button class="btn ghost" data-act="force-unlock-prompt" data-id="${id}">仍要解锁阅读（🪙 ${ch.price}）</button>
-        </div>`);
-      return;
-    }
     const enough = Store.state.coins >= ch.price;
     this.modal(`
       <h3>解锁第 ${ch.no} 章 ·《${esc(ch.title)}》</h3>
@@ -454,11 +435,10 @@ const App = {
         }
         case "reset": if (confirm("确定清空所有本地数据吗？此操作不能撤销。")) { Store.reset(); location.hash = "#/"; this.route(); } break;
         case "logout-access": {
-          fetch("/api/auth/logout", { method: "POST" }).finally(() => { AI.clearConnection(); location.reload(); });
+          fetch("/api/auth/logout", { method: "POST" }).finally(() => { location.reload(); });
           break;
         }
-        case "start-demo": this.closeModal(); { const input = $("#chatInput"); if (input) input.focus(); } break;
-        case "clear-ai": AI.clearConnection(); Store.track("byok_cleared"); this.toast("当前 API Key 已清除"); this.route(); break;
+        case "quota-upgrade": Store.track("quota_to_member_click"); this.closeModal(); break;
         case "admin-refresh": {
           if (!this.adminCode) break;
           this.loadAdminDashboard(this.adminCode).then(() => { this.toast("看板已刷新"); this.route(); }).catch(err => this.toast(err.message));
@@ -471,11 +451,6 @@ const App = {
 
     document.addEventListener("change", e => {
       if (e.target.dataset.act === "switch-creator") location.hash = "#/studio?creator=" + e.target.value;
-      if (e.target.dataset.act === "provider-select") {
-        const provider = AI.provider(e.target.value);
-        const form = e.target.closest("form");
-        if (form && provider.models[0]) form.elements.model.value = provider.models[0];
-      }
     });
 
     document.addEventListener("submit", e => {
@@ -495,23 +470,6 @@ const App = {
           category: d.category
         }).then(ok => {
           if (ok) { this.closeModal(); this.toast("记忆已更新"); this.route(); }
-        });
-      }
-      if (act === "save-ai-settings") {
-        const current = AI.connection();
-        const connection = { provider: d.provider, model: d.model.trim(), apiKey: d.apiKey.trim() || (current && current.apiKey) || "" };
-        const button = f.querySelector("button[type=submit]");
-        button.disabled = true; button.textContent = "正在测试连接…";
-        AI.testConnection(connection).then(() => {
-          AI.saveConnection(connection);
-          Store.state.settings.mode = "real";
-          Store.save();
-          Store.track("byok_saved", { provider: connection.provider, model: connection.model });
-          this.toast("连接成功，已保存到当前会话");
-          this.route();
-        }).catch(error => {
-          this.toast(error.message);
-          button.disabled = false; button.textContent = "测试连接并保存";
         });
       }
       if (act === "admin-login") {
@@ -585,7 +543,6 @@ const App = {
     this.bind();
     await Promise.all([
       RuntimeConfig.load(),
-      AI.loadProviders(),
       this.syncAllCustomChapters(),
       this.syncChapterCompletions(),
       this.syncAllMemories()

@@ -14,7 +14,7 @@ const Views = {
         <div class="pill-note" style="margin:14px 0">
           <b>封闭内测须知：</b><br>
           1. 仅面向 <b>18 周岁以上</b>成年人；角色均为 AI 虚构形象，非真人，不提供心理咨询或医疗服务。<br>
-          2. 真实对话使用你自有的 API Key（仅存当前标签页会话，服务端不落盘），模型费用由对应供应商收取。<br>
+          2. AI 对话由平台统一提供，每日享免费体验额度，开通会员可获得更高额度。<br>
           3. 站内金币、充值、会员与应援均为<b>内测模拟数据</b>，不涉及任何真实扣款、退款或提现。
         </div>
         <button class="btn block" data-act="age-yes">我已年满 18 岁并知悉以上说明，进入</button>
@@ -123,11 +123,13 @@ const Views = {
     if (!msgs.some(m => m.role === "char")) Store.addMessage(id, "char", c.greeting);
     const chId = Store.state.currentChapter[id];
     const ch = chId ? Store.chapter(chId) : null;
-    const connection = AI.connection();
-    const remaining = Store.demoRemaining(id);
-    const canSend = !!connection || remaining > 0;
-    const provider = connection ? AI.provider(connection.provider) : null;
-    const mode = connection ? provider.label + " · " + connection.model : "演示模式 · 剩余 " + remaining + " 轮";
+    const quota = Store.quotaInfo();
+    const canSend = quota.remaining > 0;
+    const lastCharMsg = [...msgs].reverse().find(m => m.role === "char" || m.role === "fallback");
+    const isFallbackDemo = Boolean(lastCharMsg && lastCharMsg.role === "fallback");
+    const mode = isFallbackDemo
+      ? "演示回复（服务暂不可用兜底）"
+      : `${quota.isMember ? "会员" : "免费"}额度 · 今日剩余 ${quota.remaining}/${quota.limit} 条`;
     const progress = ch ? Store.progress(ch.id) : null;
     const nextCh = ch ? Store.chapters(id).find(item => item.no === ch.no + 1) : null;
     const targetTurns = RuntimeConfig.values.minValidTurns;
@@ -145,19 +147,20 @@ const Views = {
         ${ch && progress && progress.eligible ? `<div class="pill-note row between" style="margin:8px 0;color:var(--ok)"><span><b>本章已达标</b>，${nextCh ? `第 ${nextCh.no} 章《${esc(nextCh.title)}》现已开放` : "已完成当前发布的全部章节"}。</span>${nextCh ? `<button class="btn sm" type="button" data-act="open-chapter" data-id="${nextCh.id}">${Store.isUnlocked(nextCh) ? "阅读下一章 →" : "解锁下一章 →"}</button>` : `<a class="btn sm ghost" href="#/character/${c.id}">返回主页</a>`}</div>` : ""}
         <div class="msgs" id="msgs">${Store.chat(id).map(m => this.msgHtml(m)).join("")}</div>
         <form class="composer" data-act="send" data-id="${c.id}">
-          <input id="chatInput" autocomplete="off" placeholder="${canSend ? "说点什么……" : "本角色的演示体验已结束"}" ${canSend ? "" : "disabled"}>
+          <input id="chatInput" autocomplete="off" placeholder="${canSend ? "说点什么……" : "今日对话额度已用完"}" ${canSend ? "" : "disabled"}>
           <button class="btn" type="submit" ${canSend ? "" : "disabled"}>发送</button>
         </form>
-        <div class="quota">${connection
-          ? `使用自有 API Key · 每日服务端上限 ${RuntimeConfig.values.dailyRequestLimit} 次 · <a href="#/settings?focus=ai" style="color:var(--accent)">模型设置</a>`
-          : remaining > 0
-            ? `预设演示回复 · 剩余 ${remaining} 轮 · <a href="#/settings?focus=ai" style="color:var(--accent)">添加 API Key</a>`
-            : `<b>${Store.demoLimit()} 轮演示已结束</b> · <a href="#/settings?focus=ai" style="color:var(--accent)">添加 API Key 继续</a>`}</div>
+        <div class="quota">${isFallbackDemo
+          ? `<b>演示回复</b>（模型服务暂不可用，已自动切换兜底）`
+          : quota.remaining > 0
+            ? `平台托管 AI · 今日剩余 ${quota.remaining}/${quota.limit} 条${quota.isMember ? "（会员专享）" : ` · <a href="#/wallet" style="color:var(--accent)">开通会员提升额度</a>`}`
+            : `<b>今日对话额度已用完</b>${quota.isMember ? " · 明天自动恢复" : ` · <a href="#/wallet" style="color:var(--accent)">开通会员每日 ${RuntimeConfig.values.memberDailyRequestLimit || 80} 条</a>`}`}</div>
       </div>`;
   },
 
   msgHtml(m) {
     if (m.role === "help") return `<div class="msg help">${m.text}</div>`;
+    if (m.role === "fallback") return `<div class="msg char"><div class="muted" style="font-size:11px;margin-bottom:4px">演示回复（模型服务暂不可用兜底）</div>${esc(m.text)}</div>`;
     return `<div class="msg ${m.role}">${esc(m.text)}</div>`;
   },
 
@@ -329,29 +332,14 @@ const Views = {
   // ---------- 设置 ----------
   settings() {
     const s = Store.state.settings;
-    const connection = AI.connection();
-    const selectedProvider = connection && AI.providers.some(item => item.id === connection.provider)
-      ? connection.provider
-      : (AI.providers[0] ? AI.providers[0].id : "deepseek");
-    const selectedModel = connection ? connection.model : ((AI.provider(selectedProvider).models || [])[0] || "");
+    const quota = Store.quotaInfo();
     return `
       <h1>设置</h1>
-      <form class="card" id="ai-settings" data-act="save-ai-settings">
-        <div class="row between"><h3>真实 AI 连接</h3><span class="${connection ? "done" : "muted"}">${connection ? "已连接" : "未配置"}</span></div>
-        <label>模型供应商</label>
-        <select class="field" name="provider" data-act="provider-select">
-          ${AI.providers.map(item => `<option value="${item.id}" ${item.id === selectedProvider ? "selected" : ""}>${esc(item.label)}</option>`).join("")}
-        </select>
-        <label>模型名称</label>
-        <input class="field" name="model" value="${esc(selectedModel)}" list="model-options" maxlength="120" required>
-        <datalist id="model-options">${AI.providers.flatMap(item => item.models).map(model => `<option value="${esc(model)}"></option>`).join("")}</datalist>
-        <label>API Key</label>
-        <input class="field" name="apiKey" type="password" value="" placeholder="${connection ? "已配置；留空则保持当前 Key" : "请输入你自己的 API Key"}" autocomplete="off">
-        <div class="pill-note" style="margin-top:10px">Key 仅保存在当前浏览器标签页，关闭后自动清除。请求通过心笺同源服务转发，Key 不写入日志、事件或文件。模型费用由对应服务商收取。</div>
-        <button class="btn block" type="submit" style="margin-top:12px">测试连接并保存</button>
-        ${connection ? `<button class="btn ghost block" type="button" data-act="clear-ai" style="margin-top:8px">清除当前 API Key</button>` : ""}
-        <p class="muted" style="margin-top:8px">如不清楚如何配置，请联系管理员获取帮助。</p>
-      </form>
+      <div class="card">
+        <div class="row between"><h3>AI 对话额度</h3><span class="done">${quota.isMember ? "会员" : "免费版"}</span></div>
+        <p class="soft">平台已统一托管模型服务，无需配置 API Key。今日剩余 <b>${quota.remaining} / ${quota.limit}</b> 条对话额度。</p>
+        ${quota.isMember ? "" : `<a class="btn ghost block" href="#/wallet" style="margin-top:10px">开通会员提升每日额度（${RuntimeConfig.values.memberDailyRequestLimit || 80} 条/天）</a>`}
+      </div>
       <form class="card" data-act="save-preferences">
         <h3>使用偏好</h3>
         <label>估算推理成本：每条消息（美元，假设值）</label>
@@ -363,7 +351,7 @@ const Views = {
       <div class="card">
         <h3>隐私、模拟资产与数据管理</h3>
         <div class="pill-note" style="margin-bottom:12px">
-          · <b>密钥安全</b>：API Key 仅保存在当前标签页 <code>sessionStorage</code>，服务端不记录、不落盘。<br>
+          · <b>模型服务</b>：AI 对话由平台统一托管提供，不会要求或保存你的第三方密钥。<br>
           · <b>数据边界</b>：完整聊天记录仅存于本机浏览器；服务端仅保存脱敏行为统计、每日请求配额、自定义章节目标及你添加的角色记忆（记忆删除后不再召回）。<br>
           · <b>模拟资产</b>：金币、充值、会员与应援均为内测验证模拟数值，无真实资金往来。
         </div>
@@ -385,7 +373,7 @@ const Views = {
           <button class="btn block" type="submit" style="margin-top:12px">验证并加载全局漏斗</button>
         </form>`;
     }
-    const f = data.funnel, b = data.byok, m = data.models, mem = data.memory, mon = data.monetization, s = data.safety;
+    const f = data.funnel, q = data.quotaAndCost, m = data.models, mem = data.memory, mon = data.monetization, s = data.safety;
     return `
       <div class="row between">
         <h1>全局内测验证看板</h1>
@@ -397,9 +385,9 @@ const Views = {
       <p class="muted">基于服务端脱敏事件流实时复算 · 累计事件 ${data.totalEvents} 条</p>
       <div class="grid">
         <div class="kpi"><div class="v">${f.visitors}</div><div class="k">1. 访问用户数</div></div>
-        <div class="kpi"><div class="v">${f.validChapterCompleteRate}%</div><div class="k">8. 有效章节完成率（${f.validChapterCompleteUsers} 人）</div></div>
-        <div class="kpi"><div class="v">${b.apiKeyConfiguredRate}%</div><div class="k">10. API Key 配置率（${b.apiKeyConfiguredUsers} 人）</div></div>
-        <div class="kpi"><div class="v">${b.demoToByokRate}%</div><div class="k">11. 演示转 BYOK 比例（${b.demoConvertedUsers}/${b.demoUsers}）</div></div>
+        <div class="kpi"><div class="v">${q.freeQuotaExhaustedUsers}</div><div class="k">10. 免费额度用完人数（${q.freeQuotaExhaustedRate}%）</div></div>
+        <div class="kpi"><div class="v">${q.quotaToMemberRate}%</div><div class="k">11. 额度引导转会员（${q.quotaToMemberUsers}/${q.freeQuotaExhaustedUsers}）</div></div>
+        <div class="kpi"><div class="v">¥${q.avgCostPerUserRmb.toFixed(4)}</div><div class="k">单用户估算模型成本（共 ¥${q.estimatedTotalCostRmb.toFixed(4)} · ${q.avgTokensPerUser} tok/人）</div></div>
       </div>
 
       <h2>核心转化漏斗（1–9）</h2>

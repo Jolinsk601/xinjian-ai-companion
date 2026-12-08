@@ -65,8 +65,10 @@ function buildDashboard(events = [], config = {}) {
   const threeValidTurnsUsers = new Set();
   const validChapterCompleteUsers = new Set();
   const validChapterUnlockUsers = new Set();
-  const apiKeyConfiguredUsers = new Set();
-  const demoUsers = new Set();
+  const freeQuotaExhaustedUsers = new Set();
+  const quotaToMemberUsers = new Set();
+  const activeModelUsers = new Set();
+  let fallbackDemoCalls = 0;
   const subscribeUsers = new Set();
   const supportUsers = new Set();
   const rechargeUsers = new Set();
@@ -149,13 +151,9 @@ function buildDashboard(events = [], config = {}) {
         if (hasUser) chatEnterUsers.add(clientId);
         break;
       case "demo_chat_turn":
-        if (hasUser) {
-          demoUsers.add(clientId);
-          chatEnterUsers.add(clientId);
-        }
-        break;
-      case "byok_saved":
-        if (hasUser) apiKeyConfiguredUsers.add(clientId);
+      case "fallback_demo_turn":
+        fallbackDemoCalls += 1;
+        if (hasUser) chatEnterUsers.add(clientId);
         break;
       case "chapter_complete": {
         if (hasUser && meta.readMet) read45sUsers.add(clientId);
@@ -219,7 +217,12 @@ function buildDashboard(events = [], config = {}) {
       }
       case "subscribe":
         subscribeEvents += 1;
-        if (hasUser) subscribeUsers.add(clientId);
+        if (hasUser) {
+          subscribeUsers.add(clientId);
+          if (freeQuotaExhaustedUsers.has(clientId) || meta.source === "quota_modal") {
+            quotaToMemberUsers.add(clientId);
+          }
+        }
         break;
       case "recharge":
         rechargeEvents += 1;
@@ -230,7 +233,7 @@ function buildDashboard(events = [], config = {}) {
       case "chat_request": {
         if (hasUser) {
           chatEnterUsers.add(clientId);
-          if (meta.ok) apiKeyConfiguredUsers.add(clientId);
+          if (meta.ok) activeModelUsers.add(clientId);
         }
         chatTotalCalls += 1;
         if (meta.ok) chatSuccessCalls += 1;
@@ -266,6 +269,9 @@ function buildDashboard(events = [], config = {}) {
       }
       case "chat_rate_limited":
         chatRateLimitedCalls += 1;
+        if (hasUser && !meta.member && meta.errorCode !== "global_limit_reached") {
+          freeQuotaExhaustedUsers.add(clientId);
+        }
         break;
       case "memory_add":
       case "memory_edit":
@@ -292,7 +298,15 @@ function buildDashboard(events = [], config = {}) {
   }
 
   const visitors = visitorSet.size;
-  const demoConvertedUsers = [...demoUsers].filter(id => apiKeyConfiguredUsers.has(id)).length;
+  const costPer1kTokensRmb = Number(config.estimatedCostPer1kTokensRmb) > 0
+    ? Number(config.estimatedCostPer1kTokensRmb)
+    : 0.002;
+  const estimatedTotalCostRmb = Math.round(((totalTokens / 1000) * costPer1kTokensRmb) * 10000) / 10000;
+  const activeModelUserCount = activeModelUsers.size;
+  const avgCostPerUserRmb = activeModelUserCount
+    ? Math.round((estimatedTotalCostRmb / activeModelUserCount) * 10000) / 10000
+    : 0;
+  const avgTokensPerUser = activeModelUserCount ? Math.round(totalTokens / activeModelUserCount) : 0;
 
   latencies.sort((a, b) => a - b);
   const avgLatencyMs = latencies.length
@@ -349,12 +363,16 @@ function buildDashboard(events = [], config = {}) {
       validUnlocks,
       invalidUnlocks
     },
-    byok: {
-      apiKeyConfiguredUsers: apiKeyConfiguredUsers.size,
-      apiKeyConfiguredRate: pct(apiKeyConfiguredUsers.size, visitors),
-      demoUsers: demoUsers.size,
-      demoConvertedUsers,
-      demoToByokRate: pct(demoConvertedUsers, demoUsers.size)
+    quotaAndCost: {
+      freeQuotaExhaustedUsers: freeQuotaExhaustedUsers.size,
+      freeQuotaExhaustedRate: pct(freeQuotaExhaustedUsers.size, visitors),
+      quotaToMemberUsers: quotaToMemberUsers.size,
+      quotaToMemberRate: pct(quotaToMemberUsers.size, freeQuotaExhaustedUsers.size),
+      fallbackDemoCalls,
+      activeModelUsers: activeModelUserCount,
+      avgTokensPerUser,
+      estimatedTotalCostRmb,
+      avgCostPerUserRmb
     },
     models: {
       totalCalls: chatTotalCalls,

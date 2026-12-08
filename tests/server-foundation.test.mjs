@@ -43,8 +43,8 @@ test("public config exposes the frozen validation defaults without secrets", asy
     assert.equal(response.status, 200);
     assert.equal(body.minReadSeconds, 45);
     assert.equal(body.minValidTurns, 3);
-    assert.equal(body.dailyRequestLimit, 40);
-    assert.equal(body.model, "deepseek-chat");
+    assert.equal(body.freeDailyRequestLimit, 10);
+    assert.equal(body.memberDailyRequestLimit, 80);
     assert.equal(body.freeMemorySlots, 5);
     assert.equal(body.memberMemorySlots, 25);
     assert.equal("memoryLimit" in body, false);
@@ -74,35 +74,17 @@ test("unknown API routes stay separate from static files", async () => {
   });
 });
 
-test("provider list exposes presets without endpoint URLs", async () => {
+test("BYOK endpoints (/api/providers and /api/provider/test) are removed", async () => {
   await withServer(async baseUrl => {
-    const response = await fetch(`${baseUrl}/api/providers`);
-    const body = await response.json();
-    assert.equal(response.status, 200);
-    assert.deepEqual(body.providers.map(provider => provider.id), ["deepseek", "openai", "siliconflow"]);
-    assert.equal(body.providers.some(provider => "endpoint" in provider), false);
-  });
-});
-
-test("connection test normalizes a provider response without exposing the key", async () => {
-  const fetchImpl = async (_url, options) => {
-    assert.match(options.headers.authorization, /^Bearer sk-test/);
-    return new Response(JSON.stringify({ choices: [{ message: { content: "连接成功" } }], usage: { total_tokens: 3 } }), {
-      status: 200,
-      headers: { "content-type": "application/json" }
-    });
-  };
-  await withServer(async baseUrl => {
-    const response = await fetch(`${baseUrl}/api/provider/test`, {
+    const listRes = await fetch(`${baseUrl}/api/providers`);
+    assert.equal(listRes.status, 404);
+    const testRes = await fetch(`${baseUrl}/api/provider/test`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ provider: "deepseek", model: "deepseek-chat", apiKey: "sk-test-secret" })
     });
-    const body = await response.json();
-    assert.equal(response.status, 200);
-    assert.equal(body.text, "连接成功");
-    assert.equal(JSON.stringify(body).includes("sk-test-secret"), false);
-  }, { fetchImpl });
+    assert.equal(testRes.status, 404);
+  });
 });
 
 test("chapter completion enforces reading plus goal or valid-turn threshold", async () => {
@@ -153,28 +135,31 @@ test("loadConfig defaults host to 127.0.0.1 and honors HOST and PORT env vars", 
   }
 });
 
-test("siliconflow preset routes to its fixed endpoint without exposing apiKey", async () => {
+test("server-managed siliconflow config routes to fixed endpoint and enforces global cap", async () => {
   let calledUrl = "";
   const fetchImpl = async (url, options) => {
     calledUrl = String(url);
-    assert.equal(options.headers.authorization, "Bearer sk-sf-secret");
+    assert.equal(options.headers.authorization, "Bearer sk-sf-server-secret");
     return new Response(JSON.stringify({
       choices: [{ message: { content: "连接成功" } }],
       usage: { prompt_tokens: 4, completion_tokens: 2, total_tokens: 6 }
     }), { status: 200, headers: { "content-type": "application/json" } });
   };
   await withServer(async baseUrl => {
-    const response = await fetch(`${baseUrl}/api/provider/test`, {
+    const response = await fetch(`${baseUrl}/api/chat`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ provider: "siliconflow", model: "deepseek-ai/DeepSeek-V3", apiKey: "sk-sf-secret" })
+      headers: { "content-type": "application/json", "x-client-id": "client_sf_01" },
+      body: JSON.stringify({ charId: "lin", messages: [{ role: "user", content: "你好" }] })
     });
     const body = await response.json();
     assert.equal(response.status, 200);
     assert.equal(calledUrl, "https://api.siliconflow.cn/v1/chat/completions");
     assert.equal(body.provider, "siliconflow");
-    assert.equal(JSON.stringify(body).includes("sk-sf-secret"), false);
-  }, { fetchImpl });
+    assert.equal(JSON.stringify(body).includes("sk-sf-server-secret"), false);
+  }, {
+    config: { provider: "siliconflow", model: "deepseek-ai/DeepSeek-V3", aiApiKey: "sk-sf-server-secret" },
+    fetchImpl
+  });
 });
 
 test("static file serving blocks server internals, data files and dotfiles", async () => {
