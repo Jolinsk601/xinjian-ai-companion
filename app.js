@@ -12,6 +12,9 @@ const CLIENT_REPORTABLE_EVENTS = new Set([
 const App = {
   adminCode: "",
   adminDashboard: null,
+  chatReturnHash: "#/",
+  _currentName: "",
+  _currentHash: "#/",
 
   postEvent(entry) {
     if (!entry || !CLIENT_REPORTABLE_EVENTS.has(entry.type)) return;
@@ -43,6 +46,11 @@ const App = {
     const query = Object.fromEntries(new URLSearchParams(qs || ""));
     const name = parts[0] || "home";
     const view = $("#view");
+    if (["home", "messages", "character"].includes(this._currentName)) {
+      this.chatReturnHash = this._currentHash || "#/";
+    }
+    this._currentName = name;
+    this._currentHash = "#/" + hash;
 
     if (!Store.state.ageOk && name !== "admin") { view.innerHTML = Views.ageGate(); this.chrome("none"); return; }
     const fn = Views[name] || Views.home;
@@ -401,8 +409,7 @@ const App = {
       switch (act) {
         case "age-yes": Store.state.ageOk = true; Store.track("age_confirm"); this.route(); break;
         case "go-back": {
-          if (window.history.length > 1) window.history.back();
-          else location.hash = el.dataset.fallback || "#/messages";
+          location.hash = this.chatReturnHash || el.dataset.fallback || "#/";
           break;
         }
         case "open-chapter": this.openChapter(id); break;
