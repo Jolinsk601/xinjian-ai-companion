@@ -86,6 +86,7 @@ const Views = {
     const chs = Store.chapters(id);
     const supporting = Store.isSupporting(c.creatorId);
     return `
+      <a class="back-link" href="#/">← 返回发现</a>
       <div class="card" style="text-align:center">
         <div style="display:flex;justify-content:center">${avatar(c, "lg")}</div>
         <h1 style="margin-top:12px">${esc(c.name)}</h1>
