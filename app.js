@@ -13,8 +13,6 @@ const App = {
   adminCode: "",
   adminDashboard: null,
   chatReturnHash: "#/",
-  _currentName: "",
-  _currentHash: "#/",
 
   postEvent(entry) {
     if (!entry || !CLIENT_REPORTABLE_EVENTS.has(entry.type)) return;
@@ -46,11 +44,9 @@ const App = {
     const query = Object.fromEntries(new URLSearchParams(qs || ""));
     const name = parts[0] || "home";
     const view = $("#view");
-    if (["home", "messages", "character"].includes(this._currentName)) {
-      this.chatReturnHash = this._currentHash || "#/";
+    if (name === "home" || name === "messages" || name === "character") {
+      this.chatReturnHash = (location.hash && location.hash !== "#") ? location.hash : "#/";
     }
-    this._currentName = name;
-    this._currentHash = "#/" + hash;
 
     if (!Store.state.ageOk && name !== "admin") { view.innerHTML = Views.ageGate(); this.chrome("none"); return; }
     const fn = Views[name] || Views.home;
@@ -408,10 +404,9 @@ const App = {
       const act = el.dataset.act, id = el.dataset.id;
       switch (act) {
         case "age-yes": Store.state.ageOk = true; Store.track("age_confirm"); this.route(); break;
-        case "go-back": {
-          location.hash = this.chatReturnHash || el.dataset.fallback || "#/";
+        case "go-back":
+          location.hash = this.chatReturnHash || "#/";
           break;
-        }
         case "open-chapter": this.openChapter(id); break;
         case "force-unlock-prompt": this.openChapter(id, true); break;
         case "confirm-unlock": {

@@ -327,3 +327,62 @@ test("3-tab IA: messages tab, personal center me(), beta wallet, and creator rol
   assert.match(result.normalStudioHtml, /申请成为创作者/);
   assert.match(result.approvedStudioHtml, /我的分成收入/);
 });
+
+test("chat back button returns to the latest parent page and memory returns to discover", async () => {
+  const context = await createPrototype();
+  const elements = new Map();
+  function element() {
+    return {
+      classList: { contains() { return false; }, add() {}, remove() {}, toggle() {} },
+      style: {},
+      innerHTML: "",
+      textContent: ""
+    };
+  }
+  context.document = {
+    querySelector(selector) {
+      if (!elements.has(selector)) elements.set(selector, element());
+      return elements.get(selector);
+    },
+    querySelectorAll() { return []; }
+  };
+  context.location = { hash: "#/" };
+  context.scrollTo = () => {};
+  const appSource = await readFile(new URL("app.js", root), "utf8");
+  const indexHtml = await readFile(new URL("index.html", root), "utf8");
+  assert.doesNotMatch(appSource, /history\.back/);
+  assert.match(appSource, /location\.hash = this\.chatReturnHash \|\| "#\/"/);
+  assert.doesNotMatch(indexHtml, /\?v=8\b/);
+  assert.match(indexHtml, /styles\.css\?v=9/);
+  assert.match(indexHtml, /app\.js\?v=9/);
+
+  vm.runInContext(appSource.replace(/\nApp\.start\(\);\s*$/, "\n"), context, { filename: "app.js" });
+  vm.runInContext("Store.state.ageOk = true;", context);
+
+  const memoryHtml = vm.runInContext(`Views.memory(["lin"])`, context);
+  assert.match(memoryHtml, /<a class="back-link" href="#\/">← 返回发现<\/a>/);
+  assert.doesNotMatch(memoryHtml, /返回聊天/);
+
+  function visit(hash) {
+    context.location.hash = hash;
+    return vm.runInContext("(() => { App.route(); return App.chatReturnHash; })()", context);
+  }
+
+  assert.equal(visit(""), "#/");
+  assert.equal(visit("#"), "#/");
+  assert.equal(visit("#/"), "#/");
+  assert.equal(visit("#/messages"), "#/messages");
+  assert.equal(visit("#/chat/lin"), "#/messages");
+  assert.equal(visit("#/memory/lin"), "#/messages");
+  assert.equal(visit("#/wallet"), "#/messages");
+  assert.equal(visit("#/chapter/lin-1"), "#/messages");
+  assert.equal(visit("#/chat/lin"), "#/messages");
+  assert.equal(visit("#/character/lin"), "#/character/lin");
+  assert.equal(visit("#/chat/lin"), "#/character/lin");
+  assert.equal(visit("#/memory/lin"), "#/character/lin");
+
+  context.location.hash = vm.runInContext("App.chatReturnHash || '#/'", context);
+  assert.equal(context.location.hash, "#/character/lin");
+  assert.equal(visit("#/me"), "#/character/lin");
+  assert.equal(visit("#/settings"), "#/character/lin");
+});
