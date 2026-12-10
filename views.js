@@ -1,7 +1,7 @@
 // 各页面渲染
 const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const grad = c => "linear-gradient(135deg," + c.color[0] + "," + c.color[1] + ")";
-const avatar = (c, size = "") => '<div class="avatar ' + size + '" style="background:' + grad(c) + '">' + esc(c.name[0]) + "</div>";
+const avatar = (c, size = "") => c.cover ? '<div class="avatar ' + size + ' has-img"><img src="' + esc(c.cover) + '" alt="' + esc(c.name) + '"></div>' : '<div class="avatar ' + size + '" style="background:' + grad(c) + '">' + esc(c.name[0]) + "</div>";
 const fmtDate = ts => { const d = new Date(ts); return (d.getMonth() + 1) + "月" + d.getDate() + "日"; };
 
 const Views = {
@@ -37,6 +37,14 @@ const Views = {
     const tags = [...new Set(all.flatMap(c => c.tags))];
     const list = tag ? all.filter(c => c.tags.includes(tag)) : all;
     return `
+      <a class="discover-banner" href="#/character/lin">
+        <img src="assets/welcome-rain.jpg" alt="深夜来信">
+        <div class="discover-banner-mask">
+          <span class="discover-banner-kicker">深夜来信 · 今日推荐</span>
+          <div class="discover-banner-title">雨夜灯下，总有人在等你拆开下一封信</div>
+          <div class="discover-banner-sub">林晏 · 深夜咖啡馆第 1 章已备好 →</div>
+        </div>
+      </a>
       <h1>今天想和谁见面？</h1>
       <div class="row wrap" style="gap:0;margin-bottom:8px">
         <a class="tag ${tag ? "" : "on"}" href="#/">全部</a>
@@ -47,7 +55,7 @@ const Views = {
           const cr = Store.creator(c.creatorId);
           const chs = Store.chapters(c.id);
           return `<a class="card char-card" href="#/character/${c.id}">
-            <div class="cover" style="background:${grad(c)}">${esc(c.name)}</div>
+            ${c.cover ? `<div class="cover has-img"><img src="${esc(c.cover)}" alt="${esc(c.name)}"><div class="cover-mask">${esc(c.name)}</div></div>` : `<div class="cover" style="background:${grad(c)}">${esc(c.name)}</div>`}
             <div class="muted">${esc(c.tagline)}</div>
             <div>${c.tags.map(t => `<span class="tag">${esc(t)}</span>`).join("")}</div>
             <div class="muted">✍️ ${esc(cr ? cr.name : "")} · ${chs.length} 章</div>
