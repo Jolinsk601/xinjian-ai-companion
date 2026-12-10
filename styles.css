@@ -1,6 +1,7 @@
 :root{
   --bg:#FAF7F2; --card:#FFFFFF; --tint:#F3EAE1; --ink:#1F1A2E; --soft:#5A5368; --muted:#8A8396;
   --accent:#C4562B; --accent-2:#E8875C; --dark:#1F1A2E; --line:#E8DFD6; --ok:#2F7D5B; --warn:#B4442A;
+  --serif:"Songti SC","Noto Serif SC","STSong","SimSun",Georgia,serif;
   --radius:16px; --shadow:0 2px 12px rgba(31,26,46,.06);
 }
 *{box-sizing:border-box}
@@ -102,3 +103,16 @@ td,th{padding:8px 4px;border-bottom:1px solid var(--line);text-align:left}
 .entry-row:last-child{border-bottom:none}
 .entry-row .entry-arrow{color:var(--muted);font-size:16px;margin-left:8px}
 .chat-back{width:32px;height:32px;border-radius:999px;background:var(--tint);color:var(--ink);display:inline-flex;align-items:center;justify-content:center;font-weight:700;flex-shrink:0}
+
+/* 雨夜欢迎页与衬线体剧情排版 */
+h1,.char-card .cover,.serif{font-family:var(--serif)}
+.scene{line-height:1.82;font-family:var(--serif);font-size:15.5px}
+.scene.narration{border-left:2px solid var(--line);padding:4px 0 4px 14px;font-style:normal;color:var(--soft)}
+.scene.char{border:1px solid var(--line);background:#FFFDF9;padding:14px 16px}
+.welcome-card{padding:0;overflow:hidden;margin-top:8px}
+.welcome-hero{position:relative;height:300px;background:#1F1A2E;overflow:hidden}
+.welcome-hero img{width:100%;height:100%;object-fit:cover;object-position:center 68%;display:block}
+.welcome-hero-mask{position:absolute;inset:0;background:linear-gradient(180deg,rgba(31,26,46,.15) 0%,rgba(31,26,46,.78) 100%);display:flex;flex-direction:column;justify-content:flex-end;padding:20px;color:#FAF7F2}
+.welcome-title{font-family:var(--serif);font-size:30px;font-weight:700;letter-spacing:.04em;margin:0}
+.welcome-sub{font-size:13px;color:rgba(250,247,242,.86);margin-top:4px}
+.welcome-body{padding:20px}

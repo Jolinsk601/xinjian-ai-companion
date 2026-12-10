@@ -5,20 +5,28 @@ const avatar = (c, size = "") => '<div class="avatar ' + size + '" style="backgr
 const fmtDate = ts => { const d = new Date(ts); return (d.getMonth() + 1) + "月" + d.getDate() + "日"; };
 
 const Views = {
-  // ---------- 年龄门槛 ----------
+  // ---------- 雨夜准入欢迎页 ----------
   ageGate() {
     return `
-      <div class="card" style="margin-top:32px">
-        <h1>欢迎来到心笺</h1>
-        <p class="soft">这里的每个角色都由 AI 扮演，故事和人设来自创作者。</p>
-        <div class="pill-note" style="margin:14px 0">
-          <b>封闭内测须知：</b><br>
-          1. 仅面向 <b>18 周岁以上</b>成年人；角色均为 AI 虚构形象，非真人，不提供心理咨询或医疗服务。<br>
-          2. AI 对话由平台统一提供，每日享免费体验额度，开通会员可获得更高额度。<br>
-          3. 站内金币、充值、会员与应援均为<b>内测模拟数据</b>，不涉及任何真实扣款、退款或提现。
+      <div class="card welcome-card">
+        <div class="welcome-hero">
+          <img src="assets/welcome-rain.jpg" alt="心笺雨夜台灯与信笺">
+          <div class="welcome-hero-mask">
+            <div class="welcome-title">心笺</div>
+            <div class="welcome-sub">给深夜里还在醒着的人 · AI 角色剧场</div>
+          </div>
         </div>
-        <button class="btn block" data-act="age-yes">我已年满 18 岁并知悉以上说明，进入</button>
-        <p class="muted" style="text-align:center;margin-top:12px">未满 18 岁请离开本页面</p>
+        <div class="welcome-body">
+          <p class="soft serif" style="font-size:15px">这里的每个角色都由 AI 扮演，故事和人设来自创作者。</p>
+          <div class="pill-note" style="margin:12px 0 16px">
+            <b>封闭内测须知：</b><br>
+            1. 仅面向 <b>18 周岁以上</b>成年人；角色均为 AI 虚构形象，非真人，不提供心理咨询或医疗服务。<br>
+            2. AI 对话由平台统一提供，每日享免费体验额度，开通会员可获得更高额度。<br>
+            3. 站内金币、体验币与会员均为<b>内测体验数据</b>，不涉及任何真实扣款、退款或提现。
+          </div>
+          <button class="btn block" data-act="age-yes">我已年满 18 岁并知悉说明 · 拆信进入</button>
+          <p class="muted" style="text-align:center;margin-top:10px">未满 18 岁请离开本页面</p>
+        </div>
       </div>`;
   },
 
