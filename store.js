@@ -23,6 +23,10 @@ const Store = {
       customChapters: [],
       events: [],            // {type, ts, ...}
       clientId: "client_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 10),
+      profile: { nickname: "旅人" },
+      creatorProfile: { status: "none", creatorId: "", penName: "", bio: "", appliedAt: 0 },
+      betaClaims: { dailyClaimDay: "", redeemedCodes: [] },
+      lastReadTs: {},
       settings: { mode: "demo", costPerMsg: 0.001, remindMinutes: 120 },
       session: { start: Date.now() }
     };
@@ -47,6 +51,10 @@ const Store = {
       this.state.demoTurns = this.state.demoTurns || {};
       this.state.chapterProgress = this.state.chapterProgress || {};
       this.state.clientId = this.state.clientId || this.defaults().clientId;
+      this.state.profile = Object.assign(this.defaults().profile, this.state.profile || {});
+      this.state.creatorProfile = Object.assign(this.defaults().creatorProfile, this.state.creatorProfile || {});
+      this.state.betaClaims = Object.assign(this.defaults().betaClaims, this.state.betaClaims || {});
+      this.state.lastReadTs = this.state.lastReadTs || {};
       this.state.customChapters = (this.state.customChapters || []).map(ch => Object.assign({}, ch, {
         goal: this.parseGoal(ch.goal && ch.goal.prompt, ch.goal && ch.goal.keywords)
       }));
@@ -78,6 +86,12 @@ const Store = {
   creators() { return SEED.creators; },
   creator(id) { return SEED.creators.find(c => c.id === id); },
   characters() { return SEED.characters.concat(this.state.customCharacters); },
+  publicCharacters() {
+    return SEED.characters.concat((this.state.customCharacters || []).filter(c => c.visibility === "public"));
+  },
+  isPrivateCharacter(c) {
+    return Boolean(c && c.visibility !== "public" && !SEED.characters.some(s => s.id === c.id));
+  },
   character(id) { return this.characters().find(c => c.id === id); },
   chapters(charId) {
     return SEED.chapters.concat(this.state.customChapters).filter(c => c.charId === charId).sort((a, b) => a.no - b.no);
@@ -88,6 +102,36 @@ const Store = {
   isMember() { return this.state.sub.active && this.state.sub.until > Date.now(); },
   isSupporting(creatorId) { return (this.state.supports[creatorId] || 0) > Date.now(); },
 
+  shanghaiToday() {
+    return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai" }).format(new Date());
+  },
+  canClaimDailyBetaCoins() {
+    return (this.state.betaClaims && this.state.betaClaims.dailyClaimDay) !== this.shanghaiToday();
+  },
+  claimDailyBetaCoins(amount = 50) {
+    const today = this.shanghaiToday();
+    if (!this.canClaimDailyBetaCoins()) return false;
+    this.state.betaClaims.dailyClaimDay = today;
+    this.state.coins += amount;
+    this.track("beta_coin_claim", { coins: amount });
+    return true;
+  },
+  redeemBetaCode(rawCode) {
+    const code = String(rawCode || "").trim().toUpperCase();
+    const rewards = { XINJIAN2026: 100, BETA100: 100, XINJIAN50: 50 };
+    const coins = rewards[code];
+    if (!coins) return { ok: false, reason: "兑换码无效，试试 XINJIAN2026" };
+    const used = this.state.betaClaims.redeemedCodes || [];
+    if (used.includes(code)) return { ok: false, reason: "该兑换码已领取过" };
+    used.push(code);
+    this.state.betaClaims.redeemedCodes = used;
+    this.state.coins += coins;
+    this.track("beta_redeem", { action: code, coins });
+    return { ok: true, coins };
+  },
+  recordPayIntent(kind, label, rmb) {
+    this.track("pay_intent", { action: `${kind}:${label}`, rmb: Number(rmb) || 0 });
+  },
   recharge(pack) {
     this.state.coins += pack.coins;
     this.track("recharge", { coins: pack.coins, rmb: pack.rmb });
@@ -236,6 +280,44 @@ const Store = {
   },
   chat(charId) { return this.state.chats[charId] || (this.state.chats[charId] = []); },
   addMessage(charId, role, text) { this.chat(charId).push({ role, text, ts: Date.now() }); this.save(); },
+  markChatRead(charId) {
+    if (!charId) return;
+    this.state.lastReadTs[charId] = Date.now();
+    this.save();
+  },
+  recentConversations() {
+    const ids = new Set([
+      ...Object.keys(this.state.chats || {}),
+      ...Object.keys(this.state.currentChapter || {})
+    ]);
+    const list = [];
+    ids.forEach(charId => {
+      const c = this.character(charId);
+      if (!c) return;
+      const msgs = (this.state.chats && this.state.chats[charId]) || [];
+      const curChId = this.state.currentChapter && this.state.currentChapter[charId];
+      if (!msgs.length && !curChId) return;
+      const lastMsg = msgs.length ? msgs[msgs.length - 1] : null;
+      const lastTs = lastMsg ? (lastMsg.ts || 0) : 0;
+      const chs = this.chapters(charId);
+      const completedCount = chs.filter(ch => this.state.completed[ch.id]).length;
+      const curCh = curChId ? this.chapter(curChId) : null;
+      const lastRead = (this.state.lastReadTs && this.state.lastReadTs[charId]) || 0;
+      const unread = Boolean(lastMsg && lastMsg.role !== "user" && lastTs > lastRead);
+      list.push({
+        character: c,
+        lastMsg,
+        lastTs,
+        msgCount: msgs.length,
+        currentChapter: curCh,
+        completedCount,
+        totalChapters: chs.length,
+        unread,
+        isPrivate: this.isPrivateCharacter(c)
+      });
+    });
+    return list.sort((a, b) => b.lastTs - a.lastTs);
+  },
   rawMemories(charId) { return this.state.memories[charId] || (this.state.memories[charId] = []); },
   memories(charId) { return this.rawMemories(charId).filter(m => !m.deletedAt); },
   freeMemorySlots() {
@@ -377,7 +459,44 @@ const Store = {
     if (changed) this.save();
   },
 
-  addCharacter(c) { this.state.customCharacters.push(c); this.track("creator_publish_character", { charId: c.id }); },
+  applyCreator(penName, bio) {
+    const cleanName = String(penName || "").trim().slice(0, 20);
+    const cleanBio = String(bio || "").trim().slice(0, 80);
+    if (!cleanName) return false;
+    this.state.creatorProfile = {
+      status: "pending",
+      creatorId: this.state.creatorProfile.creatorId || "",
+      penName: cleanName,
+      bio: cleanBio,
+      appliedAt: Date.now()
+    };
+    this.track("creator_apply", { action: cleanName });
+    return true;
+  },
+  approveCreator(creatorId = "") {
+    const chosenId = creatorId || (SEED.creators[0] && SEED.creators[0].id) || "c_approved";
+    const cr = this.creator(chosenId);
+    this.state.creatorProfile = Object.assign({}, this.state.creatorProfile, {
+      status: "approved",
+      creatorId: chosenId,
+      penName: this.state.creatorProfile.penName || (cr ? cr.name : "认证创作者")
+    });
+    this.save();
+  },
+  resetCreatorRole() {
+    this.state.creatorProfile = { status: "none", creatorId: "", penName: "", bio: "", appliedAt: 0 };
+    this.save();
+  },
+  uid() {
+    return String(this.state.clientId || "GUEST").slice(-6).toUpperCase();
+  },
+  addCharacter(c) {
+    const visibility = c.visibility === "public" && this.state.creatorProfile.status === "approved" ? "public" : "private";
+    const normalized = Object.assign({}, c, { visibility });
+    this.state.customCharacters.push(normalized);
+    this.track("creator_publish_character", { charId: normalized.id, action: visibility });
+    return normalized;
+  },
   addChapter(ch) {
     const normalized = Object.assign({}, ch, { goal: this.parseGoal(ch.goal && ch.goal.prompt, ch.goal && ch.goal.keywords) });
     this.state.customChapters.push(normalized);

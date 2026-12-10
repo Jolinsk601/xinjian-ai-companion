@@ -22,10 +22,10 @@ const Views = {
       </div>`;
   },
 
-  // ---------- 广场 ----------
+  // ---------- 发现（广场） ----------
   home(params, query) {
     const tag = query.tag || "";
-    const all = Store.characters();
+    const all = Store.publicCharacters();
     const tags = [...new Set(all.flatMap(c => c.tags))];
     const list = tag ? all.filter(c => c.tags.includes(tag)) : all;
     return `
@@ -46,6 +46,36 @@ const Views = {
           </a>`;
         }).join("")}
       </div>`;
+  },
+
+  // ---------- 消息 ----------
+  messages() {
+    const list = Store.recentConversations();
+    return `
+      <h1>消息</h1>
+      ${list.length ? list.map(item => {
+        const c = item.character;
+        const preview = item.lastMsg ? item.lastMsg.text : "点击开始对话";
+        const timeStr = item.lastTs ? fmtDate(item.lastTs) : "";
+        const chLabel = item.currentChapter ? `第 ${item.currentChapter.no} 章 · ${esc(item.currentChapter.title)}` : "自由聊天";
+        const progressText = item.totalChapters ? `已通 ${item.completedCount}/${item.totalChapters} 章` : "";
+        return `<a class="card msg-item" href="#/chat/${c.id}">
+          ${avatar(c)}
+          <div class="msg-meta">
+            <div class="row between">
+              <div><b>${esc(c.name)}</b>${item.isPrivate ? '<span class="badge-pill">私密</span>' : ""}${item.unread ? '<span class="unread-dot" title="有新消息"></span>' : ""}</div>
+              <span class="muted">${timeStr}</span>
+            </div>
+            <div class="muted" style="font-size:12px">${chLabel}${progressText ? " · " + progressText : ""}</div>
+            <div class="msg-preview">${esc(preview)}</div>
+          </div>
+        </a>`;
+      }).join("") : `
+        <div class="card" style="text-align:center;padding:32px 16px">
+          <p class="soft">还没有聊过天的角色</p>
+          <p class="muted" style="margin-bottom:16px">去「发现」挑一位角色打个招呼，之后就能在这里快速续聊。</p>
+          <a class="btn" href="#/">去「发现」看看</a>
+        </div>`}`;
   },
 
   // ---------- 角色主页 ----------
@@ -207,60 +237,115 @@ const Views = {
       <button class="btn ghost block" data-act="export-chat" data-id="${id}">导出与 ${esc(c.name)} 的聊天记录</button>`;
   },
 
-  // ---------- 钱包 ----------
+  // ---------- 钱包与会员（二级页） ----------
   wallet() {
     const p = SEED.pricing, st = Store.state;
+    const canClaim = Store.canClaimDailyBetaCoins();
     return `
-      <h1>钱包</h1>
+      <a class="back-link" href="#/me">← 返回我的</a>
+      <h1>钱包与会员</h1>
       <div class="card tint">
         <div class="muted">金币余额</div>
         <div style="font-size:32px;font-weight:700">🪙 ${st.coins}</div>
-        <div class="muted">10 金币 = 1 元 · 用于解锁章节和应援创作者</div>
+        <div class="muted">用于解锁章节与应援创作者 · 内测期间免费体验</div>
       </div>
-      <h2>充值</h2>
+
+      <h2>内测体验币领取</h2>
+      <div class="card">
+        <button class="btn block" data-act="claim-beta-coins" ${canClaim ? "" : "disabled"}>
+          ${canClaim ? "领取今日内测体验币（+50 🪙）" : "今日体验币已领取 · 明天再来"}
+        </button>
+        <form data-act="redeem-code" style="margin-top:12px">
+          <label>内测兑换码</label>
+          <div class="row">
+            <input class="field" name="code" maxlength="24" placeholder="输入兑换码（如 XINJIAN2026）" required>
+            <button class="btn sm ghost" type="submit">兑换</button>
+          </div>
+        </form>
+      </div>
+
+      <h2>体验充值档位（内测意向统计）</h2>
       <div class="grid" style="grid-template-columns:1fr 1fr 1fr">
-        ${p.packs.map((k, i) => `<button class="card" data-act="recharge" data-i="${i}" style="text-align:center">
-          <div style="font-size:20px;font-weight:700">🪙 ${k.coins}</div><div class="muted">¥${k.rmb}</div></button>`).join("")}
+        ${p.packs.map((k, i) => `<button class="card" data-act="pay-intent" data-i="${i}" style="text-align:center">
+          <div style="font-size:20px;font-weight:700">🪙 ${k.coins}</div>
+          <div class="muted">¥${k.rmb}</div>
+          <div class="muted" style="font-size:11px;margin-top:4px">点击反馈意向</div>
+        </button>`).join("")}
       </div>
+
       <h2>${p.subscription.name}</h2>
       <div class="card">
-        <div class="row between"><b>¥${p.subscription.rmb} / 月</b>${Store.isMember() ? `<span class="done">已开通 · 至 ${fmtDate(st.sub.until)}</span>` : ""}</div>
+        <div class="row between"><b>¥${p.subscription.rmb} / 月（内测免费体验）</b>${Store.isMember() ? `<span class="done">已开通 · 至 ${fmtDate(st.sub.until)}</span>` : ""}</div>
         <ul class="soft" style="padding-left:20px;margin:8px 0">${p.subscription.perks.map(x => `<li>${esc(x)}</li>`).join("")}</ul>
         ${Store.isMember()
           ? st.sub.autoRenew !== false
             ? `<button class="btn ghost block" data-act="unsub">取消自动续费</button>`
             : `<div class="pill-note">已取消自动续费，当期权益保留至 ${fmtDate(st.sub.until)}</div>`
-          : `<button class="btn block" data-act="subscribe">立即开通会员</button>`}
-        <p class="muted" style="margin-top:8px">随时可取消，取消后当期权益保留到到期日 · 内测期间暂不产生真实扣款。</p>
+          : `<button class="btn block" data-act="subscribe">立即体验会员权益</button>`}
+        <p class="muted" style="margin-top:8px">内测期间仅用于体验记忆扩容与对话额度，不会产生任何真实扣款。</p>
       </div>`;
   },
 
-  // ---------- 创作者后台 ----------
-  studio(params, query) {
-    const cid = query.creator || SEED.creators[0].id;
-    const cr = Store.creator(cid);
-    const e = Store.creatorEarnings(cid);
-    const myChars = Store.characters().filter(c => c.creatorId === cid);
+  // ---------- 创作者中心（二级页） ----------
+  studio() {
+    const cp = Store.state.creatorProfile || { status: "none" };
+    const isApproved = cp.status === "approved";
+    const isPending = cp.status === "pending";
+    const cid = isApproved && cp.creatorId ? cp.creatorId : "local_private";
+    const e = isApproved && cp.creatorId ? Store.creatorEarnings(cp.creatorId) : { rmb: 0, unlocks: 0, supporters: 0 };
+    const myCustomChars = (Store.state.customCharacters || []);
+    const creatorChars = isApproved && cp.creatorId
+      ? Store.characters().filter(c => c.creatorId === cp.creatorId)
+      : myCustomChars;
+
     return `
-      <h1>创作者后台</h1>
-      <label>切换创作者账号（演示用）</label>
-      <select class="field" data-act="switch-creator">
-        ${SEED.creators.map(c => `<option value="${c.id}" ${c.id === cid ? "selected" : ""}>${esc(c.name)}</option>`).join("")}
-      </select>
-      <h2>收入</h2>
-      <div class="grid">
-        <div class="kpi"><div class="v">¥${e.rmb.toFixed(1)}</div><div class="k">我的分成收入</div></div>
-        <div class="kpi"><div class="v">${e.unlocks}</div><div class="k">章节解锁次数</div></div>
-        <div class="kpi"><div class="v">${e.supporters}</div><div class="k">应援人次</div></div>
-        <div class="kpi"><div class="v">${Math.round(SEED.pricing.split.chapter * 100)}% / ${Math.round(SEED.pricing.split.support * 100)}%</div><div class="k">章节 / 应援分成比例</div></div>
-      </div>
-      <h2>我的角色</h2>
+      <a class="back-link" href="#/me">← 返回我的</a>
+      <h1>创作者中心</h1>
+
+      ${isApproved ? `
+        <div class="card tint">
+          <div class="row between">
+            <b>✍️ ${esc(cp.penName || "认证创作者")}</b>
+            <span class="badge-pill ok">已认证 · 可公开上架</span>
+          </div>
+          <p class="muted" style="margin-top:6px">你发布并设为公开的角色会展示在「发现」广场，并参与章节解锁与应援分成。</p>
+        </div>
+        <h2>分成收入</h2>
+        <div class="grid">
+          <div class="kpi"><div class="v">¥${e.rmb.toFixed(1)}</div><div class="k">我的分成收入</div></div>
+          <div class="kpi"><div class="v">${e.unlocks}</div><div class="k">章节解锁次数</div></div>
+          <div class="kpi"><div class="v">${e.supporters}</div><div class="k">应援人次</div></div>
+          <div class="kpi"><div class="v">${Math.round(SEED.pricing.split.chapter * 100)}% / ${Math.round(SEED.pricing.split.support * 100)}%</div><div class="k">章节 / 应援分成比例</div></div>
+        </div>
+      ` : isPending ? `
+        <div class="card tint">
+          <div class="row between">
+            <b>✍️ ${esc(cp.penName || "创作者申请")}</b>
+            <span class="badge-pill">审核中</span>
+          </div>
+          <p class="muted" style="margin-top:6px">你的创作者申请已提交，审核通过后将解锁公开上架与分成结算。在此期间，你仍可创建仅自己可见的私密角色体验剧情。</p>
+        </div>
+      ` : `
+        <form class="card" data-act="apply-creator">
+          <h3>申请成为创作者</h3>
+          <p class="muted">通过审核后可公开上架角色到「发现」广场并获得分成；普通用户也可先在下方创建<b>仅自己可见的私密角色</b>。</p>
+          <label>笔名</label><input class="field" name="penName" required maxlength="20" placeholder="例如：雾岛千夏">
+          <label>创作方向 / 简介</label><input class="field" name="bio" required maxlength="80" placeholder="擅长治愈系、都市悬疑等角色创作">
+          <button class="btn block" type="submit" style="margin-top:12px">提交创作者申请</button>
+        </form>
+      `}
+
+      <h2>${isApproved ? "我的角色" : "我的私密角色（仅自己可见）"}</h2>
       <div class="card">
-        ${myChars.map(c => `<div class="chapter"><div class="row">${avatar(c, "sm")}<div><b>${esc(c.name)}</b><div class="muted">${Store.chapters(c.id).length} 章</div></div></div>
-          <a class="btn sm ghost" href="#/character/${c.id}">查看</a></div>`).join("") || '<p class="muted">还没有角色。</p>'}
+        ${creatorChars.map(c => {
+          const isPriv = Store.isPrivateCharacter(c);
+          return `<div class="chapter"><div class="row">${avatar(c, "sm")}<div><b>${esc(c.name)}</b><span class="badge-pill ${isPriv ? "" : "ok"}">${isPriv ? "私密" : "已公开"}</span><div class="muted">${Store.chapters(c.id).length} 章</div></div></div>
+            <a class="btn sm ghost" href="#/character/${c.id}">查看</a></div>`;
+        }).join("") || '<p class="muted">还没有创建过角色。</p>'}
       </div>
-      <h2>新建角色</h2>
-      <form class="card" data-act="new-char" data-creator="${cid}">
+
+      <h2>${isApproved ? "新建角色" : "新建私密角色"}</h2>
+      <form class="card" data-act="new-char" data-creator="${esc(cid)}">
         <label>角色名</label><input class="field" name="name" required maxlength="12">
         <label>一句话介绍</label><input class="field" name="tagline" required maxlength="40">
         <label>标签（用逗号分隔）</label><input class="field" name="tags" placeholder="治愈,都市">
@@ -268,12 +353,14 @@ const Views = {
         <label>开场白</label><input class="field" name="greeting" required>
         <label>首章互动目标提示（展示给读者）</label><input class="field" name="goalPrompt" required maxlength="60" value="向 TA 打个招呼，聊聊你今天的状态">
         <label>首章目标关键词（用逗号分隔）</label><input class="field" name="goalKeywords" required maxlength="120" value="你好,初次见面,今天,名字,聊聊">
-        <button class="btn block" type="submit" style="margin-top:12px">发布角色</button>
+        ${isApproved ? `<label>可见范围</label><select class="field" name="visibility"><option value="public">公开到「发现」广场</option><option value="private">仅自己可见（私密）</option></select>` : `<div class="pill-note" style="margin-top:10px">普通用户自建角色仅自己可见，不会进入公共「发现」广场。</div>`}
+        <button class="btn block" type="submit" style="margin-top:12px">${isApproved ? "发布角色" : "创建私密角色"}</button>
       </form>
-      ${myChars.length ? `
+
+      ${creatorChars.length ? `
       <h2>发布章节</h2>
       <form class="card" data-act="new-chapter">
-        <label>角色</label><select class="field" name="charId">${myChars.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join("")}</select>
+        <label>角色</label><select class="field" name="charId">${creatorChars.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join("")}</select>
         <label>章节标题</label><input class="field" name="title" required maxlength="20">
         <label>价格（金币，0 为免费）</label><input class="field" name="price" type="number" min="0" value="30">
         <label>剧情摘要（AI 会据此进入这一幕）</label><input class="field" name="summary" required>
@@ -329,21 +416,59 @@ const Views = {
       </table></div>`;
   },
 
-  // ---------- 我的 ----------
+  // ---------- 我的（个人中心） ----------
   me() {
     const s = Store.state.settings;
     const quota = Store.quotaInfo();
+    const cp = Store.state.creatorProfile || { status: "none" };
+    const profile = Store.state.profile || { nickname: "旅人" };
     const remindChoices = [30, 60, 120, 180];
     const currentRemind = remindChoices.includes(Number(s.remindMinutes)) ? Number(s.remindMinutes) : 120;
+    const creatorHint = cp.status === "approved"
+      ? `已认证创作者 · ${esc(cp.penName || "查看分成与上架")}`
+      : cp.status === "pending"
+        ? "创作者申请审核中 · 管理私密角色"
+        : "申请成为创作者 / 管理私密角色";
+
     return `
       <h1>我的</h1>
-      <div class="card">
-        <div class="row between"><h3>当前权益与对话额度</h3><span class="done">${quota.isMember ? "会员" : "免费版"}</span></div>
-        <p class="soft">今日剩余 <b>${quota.remaining} / ${quota.limit}</b> 条 AI 对话额度 · 金币余额 <b>🪙 ${Store.state.coins}</b></p>
-        <div class="row wrap" style="margin-top:12px">
-          <a class="btn sm" href="#/wallet">${quota.isMember ? "管理钱包与会员" : "开通会员提升额度"}</a>
+      <div class="card tint">
+        <div class="row between">
+          <div class="row">
+            <div class="avatar" style="background:linear-gradient(135deg,#C4562B,#E8875C)">${esc((profile.nickname || "我")[0])}</div>
+            <div>
+              <div style="font-size:18px;font-weight:700">${esc(profile.nickname || "旅人")}</div>
+              <div class="muted">UID: ${esc(Store.uid())}</div>
+            </div>
+          </div>
+          <span class="badge-pill ${quota.isMember ? "ok" : ""}">${quota.isMember ? "会员" : "免费版"}</span>
+        </div>
+        <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--line)">
+          <div class="muted" style="margin-bottom:6px">当前权益与对话额度</div>
+          <div class="grid">
+            <div class="kpi"><div class="v">${quota.remaining}/${quota.limit}</div><div class="k">今日对话额度</div></div>
+            <div class="kpi"><div class="v">🪙 ${Store.state.coins}</div><div class="k">金币余额</div></div>
+          </div>
         </div>
       </div>
+
+      <div class="card" style="padding:4px 16px">
+        <a class="entry-row" href="#/wallet">
+          <div>
+            <b>钱包与会员</b>
+            <div class="muted">${quota.isMember ? "会员权益管理 · 领取内测体验币" : "领取体验币 · 查看记忆容量×5等会员权益"}</div>
+          </div>
+          <span class="entry-arrow">›</span>
+        </a>
+        <a class="entry-row" href="#/studio">
+          <div>
+            <b>创作者中心</b>
+            <div class="muted">${creatorHint}</div>
+          </div>
+          <span class="entry-arrow">›</span>
+        </a>
+      </div>
+
       <form class="card" data-act="save-preferences">
         <h3>休息提醒</h3>
         <label>连续使用提醒</label>
@@ -352,12 +477,13 @@ const Views = {
         </select>
         <button class="btn ghost block" type="submit" style="margin-top:12px">保存提醒设置</button>
       </form>
+
       <div class="card">
         <h3>隐私与体验管理</h3>
         <div class="pill-note" style="margin-bottom:12px">
           · <b>AI 服务</b>：角色均由 AI 扮演，对话由平台统一提供，无需自备密钥。<br>
           · <b>隐私边界</b>：完整聊天记录仅存于本机浏览器；你添加的记忆支持随时编辑或删除（删除后不再召回）。<br>
-          · <b>内测说明</b>：当前内测期间，金币充值、会员与应援均不会产生真实扣款。
+          · <b>内测说明</b>：当前内测期间，金币、体验币与会员均不会产生真实扣款。
         </div>
         <button class="btn ghost block" data-act="reset">清空本机体验数据</button>
         ${RuntimeConfig.values.accessGateEnabled ? `<button class="btn ghost block" data-act="logout-access" style="margin-top:8px">退出内测访问</button>` : ""}
@@ -441,6 +567,19 @@ const Views = {
           const cr = Store.creator(row.creatorId);
           return `<tr><td>${esc(cr ? cr.name : row.creatorId)}</td><td>${row.validUnlocks}（🪙 ${row.chapterCoins}）</td><td>${row.supportCount}（🪙 ${row.supportCoins}）</td><td>¥${row.shareRmb.toFixed(2)}</td></tr>`;
         }).join("") || '<tr><td colspan="4" class="muted">暂无有效解锁或应援记录</td></tr>'}
-      </table></div>`;
+      </table></div>
+
+      <h2>创作者演示与审核（仅管理员后台）</h2>
+      <div class="card">
+        <p class="muted">当前浏览器身份：<b>${esc((Store.state.creatorProfile && Store.state.creatorProfile.status) || "none")}</b></p>
+        <label>切换为认证创作者视角</label>
+        <div class="row">
+          <select class="field" id="adminCreatorSelect">
+            ${SEED.creators.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join("")}
+          </select>
+          <button class="btn sm" type="button" data-act="admin-approve-creator">设为已认证</button>
+        </div>
+        <button class="btn sm ghost" type="button" data-act="admin-reset-creator" style="margin-top:10px">恢复普通用户身份</button>
+      </div>`;
   }
 };

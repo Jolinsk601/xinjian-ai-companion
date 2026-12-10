@@ -250,3 +250,79 @@ test("enriched seed chapters, multi-memory extraction, next-chapter shortcut and
   assert.match(result.chatHtml, /解锁下一章 →/);
   assert.doesNotMatch(result.userDashboardHtml, /#\/admin|全局内测验证看板/);
 });
+
+test("3-tab IA: messages tab, personal center me(), beta wallet, and creator role isolation work", async () => {
+  const indexHtml = await readFile(new URL("index.html", root), "utf8");
+  assert.match(indexHtml, /data-tab="home">发现<\/a>/);
+  assert.match(indexHtml, /data-tab="messages">消息<\/a>/);
+  assert.match(indexHtml, /data-tab="me">我的<\/a>/);
+  assert.doesNotMatch(indexHtml, /data-tab="wallet"/);
+  assert.doesNotMatch(indexHtml, /data-tab="studio"/);
+
+  const context = await createPrototype();
+  const result = vm.runInContext(`
+    (() => {
+      const emptyMsgHtml = Views.messages();
+      Store.addMessage("lin", "char", "今晚雨很大，进来坐会吧。");
+      const activeMsgHtml = Views.messages();
+      Store.markChatRead("lin");
+      const afterReadList = Store.recentConversations();
+
+      const meHtml = Views.me();
+      const walletHtml = Views.wallet();
+      const claimed = Store.claimDailyBetaCoins(50);
+      const redeemed = Store.redeemBetaCode("XINJIAN2026");
+
+      const privateChar = Store.addCharacter({
+        id: "u_priv_1",
+        name: "私密测试",
+        creatorId: "local_private",
+        tagline: "仅自己可见",
+        tags: ["测试"],
+        persona: "温柔",
+        greeting: "你好",
+        visibility: "public",
+        color: ["#111", "#222"]
+      });
+      const inPublicBefore = Store.publicCharacters().some(c => c.id === "u_priv_1");
+      const normalStudioHtml = Views.studio();
+
+      Store.approveCreator("cr1");
+      const approvedStudioHtml = Views.studio();
+
+      return {
+        emptyMsgHtml,
+        activeMsgHtml,
+        unreadAfterRead: afterReadList[0] ? afterReadList[0].unread : null,
+        meHtml,
+        walletHtml,
+        claimed,
+        redeemed,
+        privateVis: privateChar.visibility,
+        inPublicBefore,
+        normalStudioHtml,
+        approvedStudioHtml
+      };
+    })()
+  `, context);
+
+  assert.match(result.emptyMsgHtml, /去「发现」看看/);
+  assert.match(result.activeMsgHtml, /林晏/);
+  assert.match(result.activeMsgHtml, /今晚雨很大，进来坐会吧。/);
+  assert.equal(result.unreadAfterRead, false);
+
+  assert.match(result.meHtml, /钱包与会员/);
+  assert.match(result.meHtml, /创作者中心/);
+  assert.match(result.meHtml, /UID:/);
+
+  assert.match(result.walletHtml, /领取今日内测体验币/);
+  assert.match(result.walletHtml, /内测意向统计/);
+  assert.equal(result.claimed, true);
+  assert.deepEqual(JSON.parse(JSON.stringify(result.redeemed)), { ok: true, coins: 100 });
+
+  assert.equal(result.privateVis, "private");
+  assert.equal(result.inPublicBefore, false);
+  assert.doesNotMatch(result.normalStudioHtml, /切换创作者账号（演示用）/);
+  assert.match(result.normalStudioHtml, /申请成为创作者/);
+  assert.match(result.approvedStudioHtml, /我的分成收入/);
+});

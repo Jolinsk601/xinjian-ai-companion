@@ -62,6 +62,7 @@ const App = {
       }
     }
     if (name === "chat") {
+      if (parts[1]) Store.markChatRead(parts[1]);
       this.scrollChat();
     }
 
@@ -69,8 +70,12 @@ const App = {
 
   chrome(name) {
     $("#coinBadge").textContent = "🪙 " + Store.state.coins;
+    const activeTab = (name === "home" || name === "character" || name === "chapter") ? "home"
+      : name === "messages" ? "messages"
+      : (name === "me" || name === "settings" || name === "wallet" || name === "studio") ? "me"
+      : "";
     document.querySelectorAll(".tabbar a").forEach(a => {
-      a.classList.toggle("active", a.dataset.tab === name || (name === "home" && a.dataset.tab === "home"));
+      a.classList.toggle("active", a.dataset.tab === activeTab);
     });
     document.querySelector(".tabbar").style.display = (name === "none" || name === "chat") ? "none" : "flex";
   },
@@ -418,6 +423,25 @@ const App = {
           break;
         }
         case "confirm-support": if (Store.support(id)) { this.closeModal(); this.toast("应援成功，谢谢你支持创作者！"); this.route(); } break;
+        case "claim-beta-coins": {
+          if (Store.claimDailyBetaCoins(50)) { this.toast("已领取今日体验币 +50 🪙"); this.route(); }
+          else { this.toast("今日体验币已领取过"); }
+          break;
+        }
+        case "pay-intent": {
+          const p = SEED.pricing.packs[+el.dataset.i];
+          if (!p) break;
+          Store.recordPayIntent("pack", `${p.coins}coins`, p.rmb);
+          this.modal(`
+            <h3>感谢你的付费意向反馈</h3>
+            <p class="soft">你选择了 <b>¥${p.rmb}（🪙 ${p.coins}）</b> 档位。我们已记录这次内测意向。</p>
+            <div class="pill-note" style="margin:12px 0">当前为封闭内测期，暂不接入真实微信/支付宝支付，不会产生任何真实扣款。如需更多体验金币，可直接领取每日内测体验币或使用兑换码。</div>
+            <div class="row" style="margin-top:16px">
+              ${Store.canClaimDailyBetaCoins() ? `<button class="btn" data-act="claim-beta-coins">免费领 +50 体验币</button>` : ""}
+              <button class="btn ${Store.canClaimDailyBetaCoins() ? "ghost" : ""}" data-act="close">知道了</button>
+            </div>`);
+          break;
+        }
         case "recharge": { const p = SEED.pricing.packs[+el.dataset.i]; Store.recharge(p); this.toast("充值成功 +" + p.coins); this.route(); break; }
         case "subscribe": Store.subscribe(); this.toast("会员已开通"); this.route(); break;
         case "unsub": Store.cancelSubscription(); this.toast("已取消自动续费"); this.route(); break;
@@ -441,14 +465,25 @@ const App = {
           this.loadAdminDashboard(this.adminCode).then(() => { this.toast("看板已刷新"); this.route(); }).catch(err => this.toast(err.message));
           break;
         }
+        case "admin-approve-creator": {
+          const sel = $("#adminCreatorSelect");
+          Store.approveCreator(sel ? sel.value : "");
+          this.toast("已切换为认证创作者视角");
+          this.route();
+          break;
+        }
+        case "admin-reset-creator": {
+          Store.resetCreatorRole();
+          this.toast("已恢复普通用户身份");
+          this.route();
+          break;
+        }
         case "admin-logout": this.adminCode = ""; this.adminDashboard = null; this.toast("已退出管理看板"); this.route(); break;
         case "close": this.closeModal(); break;
       }
     });
 
-    document.addEventListener("change", e => {
-      if (e.target.dataset.act === "switch-creator") location.hash = "#/studio?creator=" + e.target.value;
-    });
+    document.addEventListener("change", () => {});
 
     document.addEventListener("submit", e => {
       const f = e.target; const act = f.dataset.act; if (!act) return;
@@ -486,13 +521,25 @@ const App = {
         Store.save();
         this.toast("提醒设置已保存");
       }
+      if (act === "redeem-code") {
+        const res = Store.redeemBetaCode(d.code);
+        if (res.ok) { this.toast("兑换成功 +" + res.coins + " 🪙"); this.route(); }
+        else { this.toast(res.reason); }
+      }
+      if (act === "apply-creator") {
+        if (Store.applyCreator(d.penName, d.bio)) {
+          this.toast("创作者申请已提交");
+          this.route();
+        }
+      }
       if (act === "new-char") {
         const palette = [["#8A4FFF", "#C3A6FF"], ["#D9467A", "#F29BB8"], ["#2B6CB0", "#7FB3E6"], ["#B7791F", "#E9C46A"]];
         const c = { id: "u" + Date.now(), name: d.name.trim(), creatorId: f.dataset.creator, tagline: d.tagline.trim(),
           tags: d.tags.split(/[,，]/).map(s => s.trim()).filter(Boolean), persona: d.persona.trim(), greeting: d.greeting.trim(),
+          visibility: d.visibility || "private",
           color: palette[Math.floor(Math.random() * palette.length)], demo: [], fallback: ["嗯，我在听。", "然后呢？", "原来是这样。"] };
         if (!c.tags.length) c.tags = ["原创"];
-        Store.addCharacter(c);
+        const savedChar = Store.addCharacter(c);
         const firstChapter = Store.addChapter({
           id: c.id + "-1",
           charId: c.id,
@@ -504,7 +551,8 @@ const App = {
           scenes: [{ who: "char", text: c.greeting }]
         });
         this.syncCustomChapter(firstChapter);
-        this.toast("角色已发布"); location.hash = "#/character/" + c.id;
+        this.toast(savedChar.visibility === "public" ? "角色已公开上架" : "私密角色已创建（仅自己可见）");
+        location.hash = "#/character/" + c.id;
       }
       if (act === "new-chapter") {
         const c = Store.character(d.charId);
