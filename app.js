@@ -400,6 +400,11 @@ const App = {
       const act = el.dataset.act, id = el.dataset.id;
       switch (act) {
         case "age-yes": Store.state.ageOk = true; Store.track("age_confirm"); this.route(); break;
+        case "go-back": {
+          if (window.history.length > 1) window.history.back();
+          else location.hash = el.dataset.fallback || "#/messages";
+          break;
+        }
         case "open-chapter": this.openChapter(id); break;
         case "force-unlock-prompt": this.openChapter(id, true); break;
         case "confirm-unlock": {

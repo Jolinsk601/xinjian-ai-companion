@@ -52,6 +52,7 @@ test("chapter entry still renders the character greeting after the scene marker"
   `, context);
 
   assert.equal(result.greetings, 1);
+  assert.match(result.html, /data-act="go-back"/);
   assert.match(result.html, /欢迎回来。外面下雨了吧？/);
 });
 

@@ -101,3 +101,4 @@ td,th{padding:8px 4px;border-bottom:1px solid var(--line);text-align:left}
 .entry-row{display:flex;justify-content:space-between;align-items:center;padding:14px 0;border-bottom:1px solid var(--line)}
 .entry-row:last-child{border-bottom:none}
 .entry-row .entry-arrow{color:var(--muted);font-size:16px;margin-left:8px}
+.chat-back{width:32px;height:32px;border-radius:999px;background:var(--tint);color:var(--ink);display:inline-flex;align-items:center;justify-content:center;font-weight:700;flex-shrink:0}

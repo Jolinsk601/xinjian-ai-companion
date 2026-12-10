@@ -166,6 +166,7 @@ const Views = {
     return `
       <div class="chat-wrap">
         <div class="chat-head">
+          <button class="chat-back" type="button" data-act="go-back" data-fallback="#/messages" aria-label="返回上一页">←</button>
           <a href="#/character/${c.id}">${avatar(c, "sm")}</a>
           <div style="flex:1">
             <b>${esc(c.name)}</b><span class="ai-badge">AI 角色</span>
