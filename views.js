@@ -183,7 +183,7 @@ const Views = {
     return `
       <div class="chat-wrap">
         <div class="chat-head">
-          <button class="chat-back" type="button" data-act="go-back" data-fallback="#/messages" aria-label="返回上一页">←</button>
+          <button class="chat-back" type="button" data-act="go-back" data-fallback="#/" aria-label="返回上一页">←</button>
           <a href="#/character/${c.id}">${avatar(c, "sm")}</a>
           <div style="flex:1">
             <b>${esc(c.name)}</b><span class="ai-badge">AI 角色</span>
@@ -229,7 +229,7 @@ const Views = {
       .map(([value, label]) => `<option value="${value}" ${value === "manual" ? "selected" : ""}>${esc(label)}</option>`)
       .join("");
     return `
-      <a class="muted" href="#/chat/${id}">← 返回聊天</a>
+      <a class="back-link" href="#/">← 返回发现</a>
       <h1>${esc(c.name)} 记得的事</h1>
       <p class="muted">聊天中你主动说出的信息（如“我叫……”“我喜欢……”）会被记住，你可以随时编辑或删除（删除后后续对话不再召回）。容量：${list.length}/${Store.memorySlots()}${Store.isMember() ? "（会员）" : "，开通会员可扩容到 " + Store.memberMemorySlots() + " 条"}。</p>
       <div class="card">
