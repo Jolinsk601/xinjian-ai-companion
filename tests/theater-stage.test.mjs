@@ -231,3 +231,149 @@ test("legacy duplicate chapter separators are deduped on load and replaced by a 
   assert.equal(result.html.split(result.marker).length - 1, 0, "old separator line should not render again");
   assert.equal((result.html.match(/stage-card/g) || []).length, 1);
 });
+
+test("chat API returns dynamic suggestions from a single model call, strips the marker, filters sent items and falls back safely", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "xinjian-suggestions-"));
+  const mainCalls = [];
+  const fetchImpl = async (_url, options) => {
+    const payload = JSON.parse(options.body);
+    const system = payload.messages[0] && payload.messages[0].content || "";
+    if (system.includes("记忆整理器")) {
+      return new Response(JSON.stringify({
+        choices: [{ message: { content: "好的" } }],
+        usage: { total_tokens: 5 }
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    mainCalls.push(payload);
+    const wantsMarker = payload.messages.some(message => message.content.includes("触发尾标"));
+    const content = wantsMarker
+      ? "（把杯子往你面前推了推）今晚的桂花香比风还轻。\n<<SUGGESTIONS>>[\"最近确实总是失眠\",\"去查那盏灯\",\"你今晚会来吗\",\"第四个选项\"]"
+      : "（抬眼看向你）照片里的人，和这家店有关。";
+    return new Response(JSON.stringify({
+      choices: [{ message: { content } }],
+      usage: { total_tokens: 30 }
+    }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  const server = createAppServer({
+    dataDir,
+    config: { port: 0, aiApiKey: "sk-suggestions-test", freeDailyRequestLimit: 10, memberDailyRequestLimit: 80 },
+    fetchImpl
+  });
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const headers = { "content-type": "application/json", "x-client-id": "client_suggestions_test" };
+    const first = await fetch(`${baseUrl}/api/chat`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        charId: "lin",
+        chapterId: "lin-2",
+        messages: [
+          { role: "user", content: "最近确实总是失眠" },
+          { role: "assistant", content: "（把热饮推到你面前）先暖暖手。" },
+          { role: "user", content: "触发尾标：今天有点累" }
+        ]
+      })
+    });
+    const firstBody = await first.json();
+    assert.equal(first.status, 200);
+    assert.equal(firstBody.text.includes("<<SUGGESTIONS>>"), false, "marker must not leak to user");
+    assert.equal(firstBody.text.includes("今晚的桂花香"), true);
+    assert.equal(firstBody.suggestions.includes("最近确实总是失眠"), false, "already-sent suggestion must be filtered");
+    assert.equal(firstBody.suggestions.length, 3);
+    assert.deepEqual(firstBody.suggestions, ["去查那盏灯", "你今晚会来吗", "第四个选项"]);
+
+    const second = await fetch(`${baseUrl}/api/chat`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        charId: "lin",
+        chapterId: "lin-2",
+        chapterState: { goalMet: true, eligible: false },
+        messages: [{ role: "user", content: "那张照片里的人是谁？" }]
+      })
+    });
+    const secondBody = await second.json();
+    assert.equal(second.status, 200);
+    assert.equal(secondBody.text.includes("照片里的人"), true);
+    assert.equal(secondBody.suggestions.length >= 2 && secondBody.suggestions.length <= 3, true);
+    assert.equal(secondBody.suggestions.includes("那张照片里的人是谁？"), false, "fallback must filter sent items");
+    assert.equal(secondBody.suggestions.includes("最近确实总是失眠"), true);
+
+    const secondMain = mainCalls[mainCalls.length - 1];
+    const secondSystem = secondMain.messages[0].content;
+    assert.match(secondSystem, /【本幕收束提示】本章目标已达成/);
+    assert.match(secondSystem, /温柔的停顿或留白/);
+    const totalTokens = secondMain.messages.reduce((sum, message) => sum + estimateTokens(message.content) + 4, 0);
+    assert.equal(totalTokens <= 4000, true, `context tokens must stay <= 4000, got ${totalTokens}`);
+
+    await server.locals.waitForMemoryTasks();
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("client filters sent suggestions, shows a waiting state, then renders the new dynamic suggestions", async () => {
+  const context = await createPrototype();
+  const result = vm.runInContext(`
+    (() => {
+      const ch = Store.chapter("lin-2");
+      Store.startChapter(ch);
+      Store.startChapterScene(ch);
+      Store.addMessage("lin", "user", "最近确实总是失眠");
+      const fallback = Store.chapterSuggestions("lin", ch);
+      Store.setChatSuggestionsPending("lin", ch.id);
+      const pendingHtml = Views.chat(["lin"]);
+      const pendingState = Store.chatSuggestionState("lin", ch.id);
+      Store.addMessage("lin", "char", "（把灯光调暗了一格）那就先别急着睡。");
+      Store.setChatSuggestions("lin", ch.id, ["那盏灯为什么还亮着？", "你今晚会来吗？"]);
+      const finalState = Store.chatSuggestionState("lin", ch.id);
+      const finalHtml = Views.chat(["lin"]);
+      return { fallback, pendingHtml, pendingState, finalState, finalHtml };
+    })()
+  `, context);
+
+  assert.equal(result.fallback.includes("最近确实总是失眠"), false);
+  assert.ok(result.fallback.length >= 2);
+  assert.equal(result.pendingState.pending, true);
+  assert.match(result.pendingHtml, /正在等 TA 回应/);
+  assert.doesNotMatch(result.pendingHtml, /suggest-chip/);
+  assert.equal(result.finalState.pending, false);
+  assert.deepEqual(Array.from(result.finalState.replies), ["那盏灯为什么还亮着？", "你今晚会来吗？"]);
+  assert.match(result.finalHtml, /那盏灯为什么还亮着？/);
+  assert.match(result.finalHtml, /你今晚会来吗？/);
+  assert.doesNotMatch(result.finalHtml, /suggest-chip[^>]*>最近确实总是失眠/);
+});
+
+test("reaching chapter goal removes the loud top banner and shows a dismissible bottom fold card", async () => {
+  const context = await createPrototype();
+  const result = vm.runInContext(`
+    (() => {
+      const ch = Store.chapter("lin-1");
+      Store.startChapter(ch);
+      Store.startChapterScene(ch);
+      const beforeHtml = Views.chat(["lin"]);
+      Store.markChapterEligible(ch, { eligible: true, readMet: true, goalMet: true, validTurns: 1, readSeconds: 45 });
+      const eligibleHtml = Views.chat(["lin"]);
+      Store.dismissChapterFold(ch.id);
+      const dismissedHtml = Views.chat(["lin"]);
+      return { beforeHtml, eligibleHtml, dismissedHtml };
+    })()
+  `, context);
+
+  assert.match(result.beforeHtml, /chat-goal-note/);
+  assert.doesNotMatch(result.beforeHtml, /fold-card/);
+  assert.doesNotMatch(result.eligibleHtml, /本章已达标/);
+  assert.doesNotMatch(result.eligibleHtml, /解锁下一章 →/);
+  assert.match(result.eligibleHtml, /fold-card/);
+  assert.match(result.eligibleHtml, /本章收束 · 折笺/);
+  assert.match(result.eligibleHtml, /继续留在这幕/);
+  assert.match(result.eligibleHtml, /前往第 2 章 →/);
+  assert.doesNotMatch(result.dismissedHtml, /fold-card/);
+  assert.doesNotMatch(result.dismissedHtml, /本章已达标/);
+});

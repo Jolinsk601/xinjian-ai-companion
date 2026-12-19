@@ -135,9 +135,12 @@ const App = {
     if (!text.trim() || this._busy) return;
     this._busy = true;
     Store.addMessage(charId, "user", text);
+    const pendingChapterId = Store.state.currentChapter[charId] || "";
+    if (pendingChapterId) Store.setChatSuggestionsPending(charId, pendingChapterId);
 
     if (AI.isCrisis(text)) {
       Store.addMessage(charId, "help", Views.helpHtml());
+      Store.clearChatSuggestions(charId);
       Store.track("message", { charId, source: "crisis" });
       Store.track("crisis_shown", { charId });
       this._busy = false; this.route(); return;
@@ -151,6 +154,12 @@ const App = {
     try {
       const r = await AI.reply(c, Store.chat(charId), text);
       Store.addMessage(charId, r.fallback ? "fallback" : "char", r.text);
+      const chapterId = Store.state.currentChapter[charId] || "";
+      const chapter = chapterId ? Store.chapter(chapterId) : null;
+      const suggestions = Array.isArray(r.suggestions) && r.suggestions.length
+        ? r.suggestions
+        : (chapter ? Store.chapterSuggestions(charId, chapter) : []);
+      Store.setChatSuggestions(charId, chapterId, suggestions);
       const tokens = r.usage
         ? (r.usage.total_tokens ?? ((r.usage.prompt_tokens || 0) + (r.usage.completion_tokens || 0)))
         : 0;
@@ -158,13 +167,12 @@ const App = {
       if (r.fallback) Store.track("fallback_demo_turn", { charId });
       // 服务端在回复后异步抽取记忆；稍后刷新本地展示，不阻塞首字/回复。
       setTimeout(() => { this.refreshCharMemories(charId).catch(() => {}); }, 600);
-      const chapterId = Store.state.currentChapter[charId];
-      const chapter = chapterId ? Store.chapter(chapterId) : null;
       if (chapter) {
         Store.recordChapterTurn(chapter, text);
         await this.verifyChapter(chapter);
       }
     } catch (error) {
+      Store.clearChatSuggestions(charId);
       if (error && error.code === "daily_limit_reached") {
         Store.markQuotaExhausted();
         const memberLimit = RuntimeConfig.values.memberDailyRequestLimit || 80;
@@ -461,6 +469,12 @@ const App = {
         case "force-unlock-prompt": this.openChapter(id, true); break;
         case "suggest-reply": {
           if (id && el.dataset.text) this.send(id, el.dataset.text);
+          break;
+        }
+        case "stay-chapter": {
+          Store.dismissChapterFold(id);
+          this.toast("就留在这幕继续聊");
+          this.route();
           break;
         }
         case "confirm-unlock": {

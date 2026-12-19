@@ -19,6 +19,8 @@ const Store = {
       demoTurns: {},         // charId: completed local demo turns
       memories: {},          // charId: [{id, text, ts}]（活跃情景记忆的兼容视图）
       memoryState: {},       // charId: {coreProfile, episodicEvents, rollingSummary}
+      chatSuggestions: {},   // charId: {chapterId, replies, pending, afterCount}
+      foldDismissed: {},     // chapterId: true（用户选择继续留在当前幕）
       currentChapter: {},    // charId: chapterId
       customCharacters: [],  // 创作者后台新建的角色
       customChapters: [],
@@ -51,6 +53,8 @@ const Store = {
       delete this.state.settings.model;
       this.state.demoTurns = this.state.demoTurns || {};
       this.state.memoryState = this.state.memoryState && typeof this.state.memoryState === "object" ? this.state.memoryState : {};
+      this.state.chatSuggestions = this.state.chatSuggestions && typeof this.state.chatSuggestions === "object" ? this.state.chatSuggestions : {};
+      this.state.foldDismissed = this.state.foldDismissed && typeof this.state.foldDismissed === "object" ? this.state.foldDismissed : {};
       this.state.chapterProgress = this.state.chapterProgress || {};
       this.state.clientId = this.state.clientId || this.defaults().clientId;
       this.state.profile = Object.assign(this.defaults().profile, this.state.profile || {});
@@ -228,6 +232,21 @@ const Store = {
         removedLegacy = true;
       }
     }
+    // 进入带 openingLine 的章节时，清掉旧版自动写入的静态欢迎语，避免与开场白语义重复。
+    const character = this.character(ch.charId);
+    if (ch.openingLine && character && character.greeting) {
+      for (let i = msgs.length - 1; i >= 0; i -= 1) {
+        if (msgs[i] && msgs[i].role === "char" && !msgs[i].opening && msgs[i].text === character.greeting) {
+          msgs.splice(i, 1);
+          removedLegacy = true;
+        }
+      }
+    }
+    if (this.state.chatSuggestions && this.state.chatSuggestions[ch.charId]
+      && this.state.chatSuggestions[ch.charId].chapterId !== ch.id) {
+      delete this.state.chatSuggestions[ch.charId];
+      removedLegacy = true;
+    }
     const hasStage = msgs.some(m => m.role === "stage" && m.chapterId === ch.id);
     const hasOpening = msgs.some(m => m.chapterId === ch.id && m.opening === true);
     let added = removedLegacy;
@@ -348,6 +367,78 @@ const Store = {
   },
   chat(charId) { return this.state.chats[charId] || (this.state.chats[charId] = []); },
   addMessage(charId, role, text) { this.chat(charId).push({ role, text, ts: Date.now() }); this.save(); },
+  suggestionKey(text) { return String(text || "").trim().toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, ""); },
+  chapterSuggestions(charId, chapter) {
+    const sent = new Set(this.chat(charId).filter(m => m.role === "user").map(m => this.suggestionKey(m.text)).filter(Boolean));
+    const fallback = ["我想继续这幕的剧情", "你还记得刚才说的吗？", "接下来会发生什么？"];
+    const base = (chapter && Array.isArray(chapter.suggestedReplies) ? chapter.suggestedReplies : [])
+      .concat(fallback)
+      .map(item => String(item || "").trim())
+      .filter(Boolean);
+    const seen = new Set();
+    const output = [];
+    for (const item of base) {
+      const key = this.suggestionKey(item);
+      if (!key || seen.has(key) || sent.has(key)) continue;
+      seen.add(key);
+      output.push(item.slice(0, 30));
+      if (output.length >= 3) break;
+    }
+    return output;
+  },
+  chatSuggestionState(charId, chapterId) {
+    const entry = this.state.chatSuggestions && this.state.chatSuggestions[charId];
+    if (!entry || entry.chapterId !== chapterId) return { pending: false, replies: [] };
+    if (entry.afterCount !== this.chat(charId).length) return { pending: false, replies: [] };
+    return {
+      pending: Boolean(entry.pending),
+      replies: Array.isArray(entry.replies) ? entry.replies.slice(0, 3) : []
+    };
+  },
+  setChatSuggestionsPending(charId, chapterId) {
+    if (!this.state.chatSuggestions) this.state.chatSuggestions = {};
+    this.state.chatSuggestions[charId] = {
+      chapterId,
+      replies: [],
+      pending: true,
+      afterCount: this.chat(charId).length
+    };
+    this.save();
+  },
+  setChatSuggestions(charId, chapterId, replies = []) {
+    if (!this.state.chatSuggestions) this.state.chatSuggestions = {};
+    const seen = new Set();
+    const clean = [];
+    for (const item of Array.isArray(replies) ? replies : []) {
+      const text = String(item || "").trim().slice(0, 30);
+      const key = this.suggestionKey(text);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      clean.push(text);
+      if (clean.length >= 3) break;
+    }
+    this.state.chatSuggestions[charId] = {
+      chapterId,
+      replies: clean,
+      pending: false,
+      afterCount: this.chat(charId).length
+    };
+    this.save();
+  },
+  clearChatSuggestions(charId) {
+    if (this.state.chatSuggestions && this.state.chatSuggestions[charId]) {
+      delete this.state.chatSuggestions[charId];
+      this.save();
+    }
+  },
+  isFoldDismissed(chapterId) {
+    return Boolean(this.state.foldDismissed && this.state.foldDismissed[chapterId]);
+  },
+  dismissChapterFold(chapterId) {
+    if (!this.state.foldDismissed) this.state.foldDismissed = {};
+    this.state.foldDismissed[chapterId] = true;
+    this.save();
+  },
   markChatRead(charId) {
     if (!charId) return;
     this.state.lastReadTs[charId] = Date.now();

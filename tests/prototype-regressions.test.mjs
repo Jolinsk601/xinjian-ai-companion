@@ -36,7 +36,7 @@ async function createPrototype() {
   return context;
 }
 
-test("chapter entry still renders the character greeting after the scene marker", async () => {
+test("chapter entry renders the stage card and openingLine instead of the legacy static greeting", async () => {
   const context = await createPrototype();
   const result = vm.runInContext(`
     (() => {
@@ -44,16 +44,24 @@ test("chapter entry still renders the character greeting after the scene marker"
       Store.startChapter(chapter);
       Store.addMessage("lin", "system", "—— 进入第 1 章《雨夜的第一杯》——");
       const html = Views.chat(["lin"]);
+      const msgs = Store.chat("lin");
       return {
         html,
-        greetings: Store.chat("lin").filter(message => message.role === "char" && message.text === Store.character("lin").greeting).length
+        greetings: msgs.filter(message => message.role === "char" && message.text === Store.character("lin").greeting).length,
+        stageCount: msgs.filter(message => message.role === "stage" && message.chapterId === "lin-1").length,
+        openingCount: msgs.filter(message => message.chapterId === "lin-1" && message.opening === true).length,
+        legacyMarkers: msgs.filter(message => message.role === "system" && message.text === "—— 进入第 1 章《雨夜的第一杯》——").length
       };
     })()
   `, context);
 
-  assert.equal(result.greetings, 1);
+  assert.equal(result.greetings, 0);
+  assert.equal(result.stageCount, 1);
+  assert.equal(result.openingCount, 1);
+  assert.equal(result.legacyMarkers, 0);
   assert.match(result.html, /data-act="go-back"/);
-  assert.match(result.html, /欢迎回来。外面下雨了吧？/);
+  assert.match(result.html, /stage-card/);
+  assert.equal(result.html.includes("欢迎回来。外面下雨了吧？"), false);
 });
 
 test("chapter progress rejects short and repeated turns but accepts meaningful text", async () => {
@@ -250,7 +258,9 @@ test("enriched seed chapters, multi-memory extraction, next-chapter shortcut and
 
   assert.equal(result.minChars >= 240, true);
   assert.deepEqual(JSON.parse(JSON.stringify(result.extracted)), ["我叫阿雪", "我超喜欢喝燕麦拿铁"]);
-  assert.match(result.chatHtml, /解锁下一章 →/);
+  assert.doesNotMatch(result.chatHtml, /本章已达标/);
+  assert.match(result.chatHtml, /fold-card/);
+  assert.match(result.chatHtml, /前往第 2 章 →/);
   assert.doesNotMatch(result.userDashboardHtml, /#\/admin|全局内测验证看板/);
 });
 
@@ -355,8 +365,8 @@ test("chat back button returns to the latest parent page and memory returns to d
   assert.doesNotMatch(appSource, /history\.back/);
   assert.match(appSource, /location\.hash = this\.chatReturnHash \|\| "#\/"/);
   assert.doesNotMatch(indexHtml, /\?v=8\b/);
-  assert.match(indexHtml, /styles\.css\?v=13/);
-  assert.match(indexHtml, /app\.js\?v=13/);
+  assert.match(indexHtml, /styles\.css\?v=14/);
+  assert.match(indexHtml, /app\.js\?v=14/);
 
   vm.runInContext(appSource.replace(/\nApp\.start\(\);\s*$/, "\n"), context, { filename: "app.js" });
   vm.runInContext("Store.state.ageOk = true;", context);

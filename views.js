@@ -166,23 +166,25 @@ const Views = {
   chat([id]) {
     const c = Store.character(id);
     if (!c) return `<p>角色不存在。</p>`;
-    const msgs = Store.chat(id);
-    if (!msgs.some(m => m.role === "char")) Store.addMessage(id, "char", c.greeting);
     const chId = Store.state.currentChapter[id];
     const ch = chId ? Store.chapter(chId) : null;
+    if (ch && ch.openingLine) Store.startChapterScene(ch);
+    const msgs = Store.chat(id);
+    if (!msgs.some(m => m.role === "char") && !(ch && ch.openingLine)) Store.addMessage(id, "char", c.greeting);
     const quota = Store.quotaInfo();
     const canSend = quota.remaining > 0;
     const lastCharMsg = [...msgs].reverse().find(m => m.role === "char" || m.role === "fallback");
     const isFallbackDemo = Boolean(lastCharMsg && lastCharMsg.role === "fallback");
-    const mode = isFallbackDemo
-      ? "演示回复（服务暂不可用兜底）"
-      : `${quota.isMember ? "会员" : "免费"}额度 · 今日剩余 ${quota.remaining}/${quota.limit} 条`;
     const progress = ch ? Store.progress(ch.id) : null;
     const nextCh = ch ? Store.chapters(id).find(item => item.no === ch.no + 1) : null;
     const targetTurns = RuntimeConfig.values.minValidTurns;
-    const suggestions = ch && Array.isArray(ch.suggestedReplies)
-      ? ch.suggestedReplies.map(item => String(item || "").trim()).filter(Boolean).slice(0, 3)
-      : [];
+    const suggestionState = ch ? Store.chatSuggestionState(id, ch.id) : { pending: false, replies: [] };
+    const suggestionsPending = Boolean(ch && suggestionState.pending);
+    const suggestions = suggestionsPending
+      ? []
+      : (suggestionState.replies.length ? suggestionState.replies : (ch ? Store.chapterSuggestions(id, ch) : []));
+    const showFold = Boolean(ch && progress && progress.eligible && !Store.isFoldDismissed(ch.id));
+    const chatBody = msgs.map(m => this.msgHtml(m)).join("") + (showFold ? this.foldCard(ch, nextCh) : "");
     return `
       <div class="chat-wrap">
         <div class="chat-head">
@@ -190,14 +192,17 @@ const Views = {
           <a href="#/character/${c.id}">${avatar(c, "sm")}</a>
           <div style="flex:1">
             <b>${esc(c.name)}</b><span class="ai-badge">AI 角色</span>
-            <div class="muted">${ch ? "当前剧情：第 " + ch.no + " 章《" + esc(ch.title) + "》" : "自由聊天"} · ${mode}</div>
+            <div class="muted">${ch ? "第 " + ch.no + " 章 · 《" + esc(ch.title) + "》" : "自由聊天"}</div>
           </div>
           <a class="btn sm ghost" href="#/memory/${c.id}">记忆</a>
         </div>
-        ${ch && progress && !progress.eligible ? `<div class="pill-note" style="margin:8px 0"><b>本章目标：</b>${esc(ch.goal ? ch.goal.prompt : "完成有效互动")}<br>有效对话 ${progress.validTurns}/${targetTurns}${progress.goalMet ? " · 目标已达成" : ""}</div>` : ""}
-        ${ch && progress && progress.eligible ? `<div class="pill-note row between" style="margin:8px 0;color:var(--ok)"><span><b>本章已达标</b>，${nextCh ? `第 ${nextCh.no} 章《${esc(nextCh.title)}》现已开放` : "已完成当前发布的全部章节"}。</span>${nextCh ? `<button class="btn sm" type="button" data-act="open-chapter" data-id="${nextCh.id}">${Store.isUnlocked(nextCh) ? "阅读下一章 →" : "解锁下一章 →"}</button>` : `<a class="btn sm ghost" href="#/character/${c.id}">返回主页</a>`}</div>` : ""}
-        <div class="msgs" id="msgs">${Store.chat(id).map(m => this.msgHtml(m)).join("")}</div>
-        ${suggestions.length ? `<div class="suggest-row">${suggestions.map(reply => `<button class="suggest-chip" type="button" data-act="suggest-reply" data-id="${c.id}" data-text="${esc(reply)}" ${canSend ? "" : "disabled"}>${esc(reply)}</button>`).join("")}</div>` : ""}
+        ${ch && progress && !progress.eligible ? `<div class="chat-goal-note">本章目标：${esc(ch.goal ? ch.goal.prompt : "完成有效互动")} · 有效对话 ${progress.validTurns}/${targetTurns}${progress.goalMet ? " · 目标已达成" : ""}</div>` : ""}
+        <div class="msgs" id="msgs">${chatBody}</div>
+        ${suggestionsPending
+          ? `<div class="suggest-waiting">正在等 TA 回应……</div>`
+          : suggestions.length
+            ? `<div class="suggest-row">${suggestions.map(reply => `<button class="suggest-chip" type="button" data-act="suggest-reply" data-id="${c.id}" data-text="${esc(reply)}" ${canSend ? "" : "disabled"}>${esc(reply)}</button>`).join("")}</div>`
+            : ""}
         <form class="composer" data-act="send" data-id="${c.id}">
           <input id="chatInput" autocomplete="off" placeholder="${canSend ? "说点什么……" : "今日对话额度已用完"}" ${canSend ? "" : "disabled"}>
           <button class="btn" type="submit" ${canSend ? "" : "disabled"}>发送</button>
@@ -208,6 +213,20 @@ const Views = {
             ? `平台托管 AI · 今日剩余 ${quota.remaining}/${quota.limit} 条${quota.isMember ? "（会员专享）" : ` · <a href="#/wallet" style="color:var(--accent)">开通会员提升额度</a>`}`
             : `<b>今日对话额度已用完</b>${quota.isMember ? " · 明天自动恢复" : ` · <a href="#/wallet" style="color:var(--accent)">开通会员每日 ${RuntimeConfig.values.memberDailyRequestLimit || 80} 条</a>`}`}</div>
       </div>`;
+  },
+
+  foldCard(ch, nextCh) {
+    return `<div class="fold-card">
+      <div class="fold-kicker">本章收束 · 折笺</div>
+      <div class="fold-title">这一幕可翻页</div>
+      <p class="fold-text">这一幕的故事已足够完整。你可以继续留在这里多聊几句，或翻开下一封信。</p>
+      <div class="fold-actions">
+        <button class="btn sm ghost" type="button" data-act="stay-chapter" data-id="${ch.id}">继续留在这幕</button>
+        ${nextCh
+          ? `<button class="btn sm" type="button" data-act="open-chapter" data-id="${nextCh.id}">前往第 ${nextCh.no} 章 →</button>`
+          : `<a class="btn sm ghost" href="#/character/${ch.charId}">返回角色主页</a>`}
+      </div>
+    </div>`;
   },
 
   theaterHtml(text) {

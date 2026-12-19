@@ -70,6 +70,13 @@ const AI = {
         goal: chapter.goal ? { prompt: chapter.goal.prompt } : undefined
       };
     }
+    if (chapter) {
+      const progress = Store.progress(chapter.id);
+      payload.chapterState = {
+        goalMet: Boolean(progress && (progress.goalMet || progress.eligible)),
+        eligible: Boolean(progress && progress.eligible)
+      };
+    }
 
     let response;
     try {
@@ -123,6 +130,7 @@ const AI = {
     }
     return {
       text: body.text,
+      suggestions: Array.isArray(body.suggestions) ? body.suggestions : [],
       source: body.provider || "server",
       usage: body.usage,
       model: body.model,

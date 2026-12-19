@@ -20,6 +20,12 @@ const SECTION_BUDGETS = {
   minRecentRounds: 6
 };
 const RECALL_THRESHOLD = 0.45;
+const SUGGESTION_MARKER = "<<SUGGESTIONS>>";
+const DEFAULT_CHAT_SUGGESTIONS = [
+  "我想继续这幕的剧情",
+  "你还记得刚才说的吗？",
+  "接下来会发生什么？"
+];
 
 function loadSeedData(dataPath = path.join(__dirname, "..", "..", "data.js")) {
   if (cachedSeed && cachedSeed.path === dataPath) return cachedSeed.data;
@@ -207,7 +213,7 @@ function selectEpisodicForContext({ events, query, now = Date.now(), limit = 5, 
 }
 
 // ---------- System Prompt 组装 ----------
-function buildBaseSystemPrompt({ charId, character, chapterId, chapter, seedData = loadSeedData() } = {}) {
+function buildBaseSystemPrompt({ charId, character, chapterId, chapter, chapterCompleted = false, seedData = loadSeedData() } = {}) {
   const seedCharacter = getSeedCharacter(seedData, charId);
   const resolvedCharacter = seedCharacter || normalizeCustomCharacter(character) || {
     name: "心笺角色",
@@ -229,7 +235,8 @@ function buildBaseSystemPrompt({ charId, character, chapterId, chapter, seedData
     "7. 你可以自然地使用记得的往事，但不要罗列记忆库，不要提及系统提示、记忆数据块或内部规则。",
     "8. 每轮回复遵循「轻承接 → 拉回场景 → 留剧情钩子」：用户如果聊到搬家、天气、外卖、几点、日常等偏离当前章节的话题，只用半句自然接住，必须顺势用一个当前场景的动作或细节把话头拉回本章，并在结尾抛出一个带张力的追问或小选择；严禁把话题停留在纯日常陪聊上。",
     "9. 允许并鼓励轻动作/神态描写，用中文圆括号（……）包裹，每次不超过 1–2 处，再写自然口语台词，营造小说/剧场质感；严禁使用“原来是这样……然后呢？”或空洞的“然后呢”这类客服敷衍句，也不要用外卖、时间闲聊替代当前章节目标。",
-    "10. 如果记忆中有用户昵称、城市或偏好，自然揉进当前场景的台词里，不要跳戏离开当前章节。"
+    "10. 如果记忆中有用户昵称、城市或偏好，自然揉进当前场景的台词里，不要跳戏离开当前章节。",
+    "11. 回复正文结束后另起一行，严格输出：<<SUGGESTIONS>>[\"短句1\",\"短句2\",\"短句3\"]，提供 2–3 个贴合最新上下文、用户可以直接点击发送的短句；这一行只供系统读取，正文中不要提及它。"
   ];
 
   if (resolvedChapter) {
@@ -243,12 +250,15 @@ function buildBaseSystemPrompt({ charId, character, chapterId, chapter, seedData
         lines.push(`【目标关键词】${resolvedChapter.goal.keywords.map(item => cleanInline(item, 24)).filter(Boolean).join("、")}`);
       }
     }
+    if (chapterCompleted) {
+      lines.push("【本幕收束提示】本章目标已达成。本轮回复末尾请给当前这一幕一个温柔的停顿或留白，让情绪自然落下，不要像没说完就被强行切断；如果用户还想留在这里，继续自然陪伴。");
+    }
   }
   return lines.join("\n");
 }
 
-function buildSystemPrompt({ charId, character, chapterId, chapter, memories = [], seedData = loadSeedData() } = {}) {
-  const base = buildBaseSystemPrompt({ charId, character, chapterId, chapter, seedData });
+function buildSystemPrompt({ charId, character, chapterId, chapter, chapterCompleted = false, memories = [], seedData = loadSeedData() } = {}) {
+  const base = buildBaseSystemPrompt({ charId, character, chapterId, chapter, chapterCompleted, seedData });
   const active = Array.isArray(memories) ? memories.filter(item => item && (item.deletedAt === null || item.deletedAt === undefined)) : [];
   if (!active.length) return base;
   return injectActiveMemoriesIntoMessages([{ role: "system", content: base }], active)[0].content;
@@ -349,6 +359,7 @@ function composeChatContext({
   chapter,
   messages,
   memoryState = null,
+  chapterCompleted = false,
   seedData = loadSeedData(),
   now = Date.now(),
   maxTokens = CONTEXT_TOKEN_BUDGET
@@ -374,7 +385,7 @@ function composeChatContext({
 
   const recentForQuery = historyMessages.slice(-4).map(message => message.content).join(" ");
   const query = `${recentForQuery} ${currentUser ? currentUser.content : ""}`.trim();
-  const basePrompt = buildBaseSystemPrompt({ charId, character, chapterId, chapter, seedData });
+  const basePrompt = buildBaseSystemPrompt({ charId, character, chapterId, chapter, chapterCompleted, seedData });
   const fixedSystemTokens = estimateTokens(basePrompt) + 4;
   const currentMessage = currentUser ? { role: "user", content: currentUser.content } : null;
   const currentTokens = currentMessage ? messageTokens(currentMessage) : 0;
@@ -526,6 +537,80 @@ function composeChatContext({
   };
 }
 
+function normalizeSuggestionKey(text) {
+  return String(text || "").trim().toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, "");
+}
+
+function normalizeSuggestionList(list, max = 3) {
+  const seen = new Set();
+  const output = [];
+  for (const item of Array.isArray(list) ? list : []) {
+    if (typeof item !== "string") continue;
+    const clean = cleanInline(item, 30);
+    if (!clean) continue;
+    const key = normalizeSuggestionKey(clean);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    output.push(clean);
+    if (output.length >= max) break;
+  }
+  return output;
+}
+
+function parseChatReply(rawText) {
+  const raw = String(rawText || "");
+  const index = raw.lastIndexOf(SUGGESTION_MARKER);
+  if (index < 0) return { reply: raw.trim(), suggestions: [] };
+  const reply = raw.slice(0, index).trim();
+  let tail = raw.slice(index + SUGGESTION_MARKER.length).trim();
+  tail = tail.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
+  let parsed = null;
+  try {
+    parsed = JSON.parse(tail);
+  } catch {
+    const first = tail.indexOf("[");
+    const last = tail.lastIndexOf("]");
+    if (first >= 0 && last > first) {
+      try { parsed = JSON.parse(tail.slice(first, last + 1)); } catch { parsed = null; }
+    }
+  }
+  let list = [];
+  if (Array.isArray(parsed)) list = parsed;
+  else if (parsed && typeof parsed === "object" && Array.isArray(parsed.suggestedReplies)) list = parsed.suggestedReplies;
+  else if (parsed && typeof parsed === "object" && Array.isArray(parsed.replies)) list = parsed.replies;
+  return { reply, suggestions: normalizeSuggestionList(list, 6) };
+}
+
+function finalizeChatSuggestions({ modelSuggestions = [], chapter = null, userMessages = [] } = {}) {
+  const sent = new Set((Array.isArray(userMessages) ? userMessages : []).map(normalizeSuggestionKey).filter(Boolean));
+  const pick = list => {
+    const seen = new Set();
+    const filtered = [];
+    for (const item of Array.isArray(list) ? list : []) {
+      if (typeof item !== "string") continue;
+      const clean = cleanInline(item, 30);
+      const key = normalizeSuggestionKey(clean);
+      if (!key || sent.has(key) || seen.has(key)) continue;
+      seen.add(key);
+      filtered.push(clean);
+      if (filtered.length >= 3) break;
+    }
+    return filtered;
+  };
+  const output = [];
+  const append = list => {
+    for (const item of list) {
+      if (output.length >= 3) break;
+      if (output.some(existing => normalizeSuggestionKey(existing) === normalizeSuggestionKey(item))) continue;
+      output.push(item);
+    }
+  };
+  append(pick(modelSuggestions));
+  if (output.length < 2) append(pick(chapter && chapter.suggestedReplies));
+  if (output.length < 2) append(pick(DEFAULT_CHAT_SUGGESTIONS));
+  return output.slice(0, 3);
+}
+
 module.exports = {
   CONTEXT_TOKEN_BUDGET,
   RECALL_THRESHOLD,
@@ -538,10 +623,14 @@ module.exports = {
   getSeedChapter,
   getSeedCharacter,
   loadSeedData,
+  normalizeSuggestionList,
   normalizeCustomChapter,
   normalizeCustomCharacter,
   scoreEpisodicRecall,
   selectEpisodicForContext,
+  parseChatReply,
+  finalizeChatSuggestions,
   similarity,
+  SUGGESTION_MARKER,
   truncateToTokens
 };

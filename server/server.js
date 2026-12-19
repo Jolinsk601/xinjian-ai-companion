@@ -20,7 +20,14 @@ const { createMembershipStore } = require("./src/membership");
 const { createSessionManager } = require("./src/session");
 const { createRateLimiter } = require("./src/rate-limit");
 const { detectCrisis } = require("./src/safety");
-const { composeChatContext, loadSeedData } = require("./src/prompt");
+const {
+  composeChatContext,
+  finalizeChatSuggestions,
+  getSeedChapter,
+  loadSeedData,
+  normalizeCustomChapter,
+  parseChatReply
+} = require("./src/prompt");
 
 const projectRoot = path.resolve(__dirname, "..");
 const configPath = path.join(__dirname, "config.json");
@@ -745,6 +752,12 @@ function createAppServer(options = {}) {
         }
 
         const startedAt = Date.now();
+        const chapterInfo = getSeedChapter(seedData, chapterId) || normalizeCustomChapter(body.chapter);
+        const completions = chapterId ? usageStore.getChapterCompletions(clientId) : {};
+        const chapterCompleted = Boolean(chapterId && (
+          (completions[chapterId] && completions[chapterId].eligible)
+          || (body.chapterState && (body.chapterState.goalMet || body.chapterState.eligible))
+        ));
         const memoryState = /^[A-Za-z0-9_-]{1,80}$/.test(charId)
           ? memoryStore.getPromptMemoryState(clientId, charId)
           : null;
@@ -753,6 +766,7 @@ function createAppServer(options = {}) {
           character: body.character,
           chapterId,
           chapter: body.chapter,
+          chapterCompleted,
           messages,
           memoryState,
           seedData,
@@ -787,11 +801,18 @@ function createAppServer(options = {}) {
               ...tokenCounts
             }
           });
+          const parsedReply = parseChatReply(result.text);
+          const suggestions = finalizeChatSuggestions({
+            modelSuggestions: parsedReply.suggestions,
+            chapter: chapterInfo,
+            userMessages: userMessages.map(message => message.content)
+          });
           sendJson(response, 200, {
             ok: true,
             provider: connection.provider.id,
             model: connection.model,
-            text: result.text,
+            text: parsedReply.reply || "……",
+            suggestions,
             usage: result.usage,
             quota: {
               used: quota.used,

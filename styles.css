@@ -146,3 +146,12 @@ h1,.char-card .cover,.serif{font-family:var(--serif)}
 .suggest-row{display:flex;gap:8px;flex-wrap:wrap;padding:8px 0 2px}
 .suggest-chip{border:1px solid rgba(196,86,43,.28);background:#fff;color:var(--accent);border-radius:999px;padding:6px 11px;font-size:12px;font-family:var(--serif);line-height:1.45;text-align:left}
 .suggest-chip:disabled{opacity:.45;cursor:not-allowed}
+
+/* 剧场感：安静的章节进度与本章收束折笺卡 */
+.chat-goal-note{font-size:12px;color:var(--muted);padding:6px 2px;line-height:1.5}
+.suggest-waiting{font-size:12px;color:var(--muted);padding:8px 2px;font-style:italic}
+.fold-card{align-self:stretch;padding:16px 18px;border-radius:14px;background:linear-gradient(150deg,#FFFDF9 0%,#F5EDE2 100%);border:1px dashed rgba(196,86,43,.32);box-shadow:var(--shadow);font-family:var(--serif);text-align:center}
+.fold-kicker{font-size:11px;letter-spacing:.16em;color:var(--accent);margin-bottom:6px}
+.fold-title{font-size:17px;font-weight:700;margin-bottom:6px}
+.fold-text{font-size:13px;line-height:1.8;color:var(--soft);margin:0 0 12px}
+.fold-actions{display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
