@@ -180,6 +180,9 @@ const Views = {
     const progress = ch ? Store.progress(ch.id) : null;
     const nextCh = ch ? Store.chapters(id).find(item => item.no === ch.no + 1) : null;
     const targetTurns = RuntimeConfig.values.minValidTurns;
+    const suggestions = ch && Array.isArray(ch.suggestedReplies)
+      ? ch.suggestedReplies.map(item => String(item || "").trim()).filter(Boolean).slice(0, 3)
+      : [];
     return `
       <div class="chat-wrap">
         <div class="chat-head">
@@ -194,6 +197,7 @@ const Views = {
         ${ch && progress && !progress.eligible ? `<div class="pill-note" style="margin:8px 0"><b>本章目标：</b>${esc(ch.goal ? ch.goal.prompt : "完成有效互动")}<br>有效对话 ${progress.validTurns}/${targetTurns}${progress.goalMet ? " · 目标已达成" : ""}</div>` : ""}
         ${ch && progress && progress.eligible ? `<div class="pill-note row between" style="margin:8px 0;color:var(--ok)"><span><b>本章已达标</b>，${nextCh ? `第 ${nextCh.no} 章《${esc(nextCh.title)}》现已开放` : "已完成当前发布的全部章节"}。</span>${nextCh ? `<button class="btn sm" type="button" data-act="open-chapter" data-id="${nextCh.id}">${Store.isUnlocked(nextCh) ? "阅读下一章 →" : "解锁下一章 →"}</button>` : `<a class="btn sm ghost" href="#/character/${c.id}">返回主页</a>`}</div>` : ""}
         <div class="msgs" id="msgs">${Store.chat(id).map(m => this.msgHtml(m)).join("")}</div>
+        ${suggestions.length ? `<div class="suggest-row">${suggestions.map(reply => `<button class="suggest-chip" type="button" data-act="suggest-reply" data-id="${c.id}" data-text="${esc(reply)}" ${canSend ? "" : "disabled"}>${esc(reply)}</button>`).join("")}</div>` : ""}
         <form class="composer" data-act="send" data-id="${c.id}">
           <input id="chatInput" autocomplete="off" placeholder="${canSend ? "说点什么……" : "今日对话额度已用完"}" ${canSend ? "" : "disabled"}>
           <button class="btn" type="submit" ${canSend ? "" : "disabled"}>发送</button>
@@ -206,9 +210,21 @@ const Views = {
       </div>`;
   },
 
+  theaterHtml(text) {
+    return esc(text).replace(/（[^（）\n]{1,120}）/g, match => `<span class="stage-action">${match}</span>`);
+  },
+
   msgHtml(m) {
     if (m.role === "help") return `<div class="msg help">${m.text}</div>`;
-    if (m.role === "fallback") return `<div class="msg char"><div class="muted" style="font-size:11px;margin-bottom:4px">演示回复（模型服务暂不可用兜底）</div>${esc(m.text)}</div>`;
+    if (m.role === "stage") {
+      return `<div class="stage-card">
+        <div class="stage-kicker">第 ${esc(m.no || "?")} 章 · 本章定场</div>
+        <div class="stage-title">《${esc(m.title || "")}》</div>
+        ${m.text ? `<div class="stage-scene">${esc(m.text)}</div>` : ""}
+      </div>`;
+    }
+    if (m.role === "fallback") return `<div class="msg char"><div class="muted" style="font-size:11px;margin-bottom:4px">演示回复（模型服务暂不可用兜底）</div>${this.theaterHtml(m.text)}</div>`;
+    if (m.role === "char") return `<div class="msg char">${this.theaterHtml(m.text)}</div>`;
     return `<div class="msg ${m.role}">${esc(m.text)}</div>`;
   },
 

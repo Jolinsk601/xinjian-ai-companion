@@ -136,3 +136,13 @@ h1,.char-card .cover,.serif{font-family:var(--serif)}
 .msg.user{background:var(--accent);color:#FAF7F2;box-shadow:0 2px 8px rgba(196,86,43,.22)}
 .msg.system{background:var(--tint);border:1px dashed rgba(196,86,43,.32);font-family:var(--serif)}
 .composer button.btn{box-shadow:0 2px 8px rgba(196,86,43,.25)}
+
+/* 剧场感：章节定场卡、动作描写与快捷接话 */
+.stage-card{align-self:stretch;padding:16px 18px;border-radius:14px;background:linear-gradient(135deg,#FFFDF9 0%,#F7EFE5 100%);border:1px solid rgba(196,86,43,.24);box-shadow:var(--shadow);text-align:center;font-family:var(--serif)}
+.stage-kicker{font-size:11px;letter-spacing:.18em;color:var(--accent);margin-bottom:6px}
+.stage-title{font-size:19px;font-weight:700;line-height:1.35;margin-bottom:8px}
+.stage-scene{font-size:13px;line-height:1.8;color:var(--soft);font-style:italic}
+.stage-action{font-style:italic;color:var(--soft);opacity:.92}
+.suggest-row{display:flex;gap:8px;flex-wrap:wrap;padding:8px 0 2px}
+.suggest-chip{border:1px solid rgba(196,86,43,.28);background:#fff;color:var(--accent);border-radius:999px;padding:6px 11px;font-size:12px;font-family:var(--serif);line-height:1.45;text-align:left}
+.suggest-chip:disabled{opacity:.45;cursor:not-allowed}

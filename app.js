@@ -459,6 +459,10 @@ const App = {
           break;
         case "open-chapter": this.openChapter(id); break;
         case "force-unlock-prompt": this.openChapter(id, true); break;
+        case "suggest-reply": {
+          if (id && el.dataset.text) this.send(id, el.dataset.text);
+          break;
+        }
         case "confirm-unlock": {
           if (Store.unlock(Store.chapter(id))) { this.closeModal(); this.toast("解锁成功"); location.hash = "#/chapter/" + id; }
           break;
@@ -467,7 +471,7 @@ const App = {
           const ch = Store.chapter(id);
           if (Store.progress(ch.id).readSeconds < RuntimeConfig.values.minReadSeconds) { this.toast("请先完成有效阅读时间"); break; }
           Store.startChapter(ch);
-          Store.addMessage(ch.charId, "system", "—— 进入第 " + ch.no + " 章《" + ch.title + "》——");
+          Store.startChapterScene(ch);
           location.hash = "#/chat/" + ch.charId; break;
         }
         case "support": {

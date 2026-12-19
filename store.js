@@ -199,6 +199,37 @@ const Store = {
     this.progress(ch.id);
     this.save();
   },
+  startChapterScene(ch) {
+    if (!ch || !ch.charId) return false;
+    const msgs = this.chat(ch.charId);
+    const hasStage = msgs.some(m => m.role === "stage" && m.chapterId === ch.id);
+    const hasOpening = msgs.some(m => m.chapterId === ch.id && m.opening === true);
+    let added = false;
+    const now = Date.now();
+    if (!hasStage) {
+      msgs.push({
+        role: "stage",
+        text: ch.scene || "",
+        chapterId: ch.id,
+        no: ch.no,
+        title: ch.title,
+        ts: now
+      });
+      added = true;
+    }
+    if (!hasOpening && ch.openingLine) {
+      msgs.push({
+        role: "char",
+        text: ch.openingLine,
+        chapterId: ch.id,
+        opening: true,
+        ts: now + 1
+      });
+      added = true;
+    }
+    if (added) this.save();
+    return added;
+  },
 
   progress(chapterId) {
     return this.state.chapterProgress[chapterId] || (this.state.chapterProgress[chapterId] = {
