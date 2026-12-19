@@ -249,12 +249,12 @@ const Views = {
       coreValue(facts.occupation) ? `<div><span class="tag">职业</span> ${esc(coreValue(facts.occupation))}</div>` : "",
       taboos.length ? `<div><span class="tag">禁忌/不喜欢</span> ${esc(taboos.join("、"))}</div>` : "",
       dates.length ? `<div><span class="tag">重要日期</span> ${esc(dates.map(item => `${item.label || "日期"}:${item.date || ""}`).join("、"))}</div>` : ""
-    ].filter(Boolean).join("") || '<p class="muted">还没有核心画像。手动填写后会标记为 manual，自动抽取不会覆盖。</p>';
+    ].filter(Boolean).join("") || '<p class="muted">还没有核心画像。你手动填写的内容会优先保留，不会被对话自动更新覆盖。</p>';
     const rolling = Store.rollingSummaryText(id);
     return `
       <a class="back-link" href="#/">← 返回发现</a>
       <h1>${esc(c.name)} 记得的事</h1>
-      <p class="muted">聊天中你主动说出的信息（如“我叫……”“我喜欢……”）会被记住，你可以随时编辑或删除（删除后后续对话不再召回）。容量：${list.length}/${Store.memorySlots()}${Store.isMember() ? "（会员）" : "，开通会员可扩容到 " + Store.memberMemorySlots() + " 条"}</p>
+      <p class="muted">聊天中你主动说出的信息（如“我叫……”“我喜欢……”）会被记住，你可以随时编辑或删除（删除后后续对话不再召回）。情景回忆容量：${list.length}/${Store.memorySlots()}（核心画像常驻不占名额）${Store.isMember() ? "（会员）" : "，开通会员可扩容到 " + Store.memberMemorySlots() + " 条"}</p>
 
       <h2>核心画像（常驻）</h2>
       <div class="card">
@@ -276,7 +276,7 @@ const Views = {
             <input class="field" name="taboos" maxlength="300" value="${esc(taboos.join("、"))}" placeholder="例如：香菜、吵闹">
             <label>重要日期（每行一个，格式：生日=1995-06-01）</label>
             <textarea class="field" name="importantDates" rows="2" placeholder="生日=1995-06-01">${esc(datesText)}</textarea>
-            <button class="btn sm" type="submit" style="margin-top:10px">保存核心画像（manual）</button>
+            <button class="btn sm" type="submit" style="margin-top:10px">保存核心画像</button>
           </form>
         </details>
       </div>

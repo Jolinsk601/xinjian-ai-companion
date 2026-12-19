@@ -459,8 +459,14 @@ function applyCoreFactsFromText(bucket, text, source, now, options = {}) {
   if ((match = value.match(/我的生日是\s*(.{1,24})$/))) {
     if (addImportantDate(bucket, { label: "生日", date: match[1] }, source, now, options)) changed += 1;
   }
-  if ((match = value.match(/^我在\s*([^，。！？,.!?\s]{1,16})(?:工作|上班|读书|上学)$/))) set("facts.city", match[1]);
-  if ((match = value.match(/^我(?:搬到|搬来|现在住在|住在)\s*([^，。！？,.!?\s]{1,16})/))) set("facts.city", match[1].replace(/了$/, ""));
+  if ((match = value.match(/我在\s*(?!(?:做|当|从事|工作|上班))([^，。！？,.!?\s]{1,12}?)(?=(?:做|当|从事|工作|上班|生活|读书|上学)|[，。！？,.!?\s]|$)/))) {
+    set("facts.city", match[1].replace(/了$/, ""));
+  } else if ((match = value.match(/(?:我)?(?:搬到|搬来|现在住在|住在)\s*([^，。！？,.!?\s]{1,12}?)(?=(?:做|当|从事|工作|上班|生活|读书|上学)|[，。！？,.!?\s]|$)/))) {
+    set("facts.city", match[1].replace(/了$/, ""));
+  }
+  if ((match = value.match(/(?:搬到|搬来|现在住在|住在|我在)\s*[^，。！？,.!?\s]{1,12}?\s*(?:做|当|从事)\s*([^，。！？,.!?\s]{1,16})/))) {
+    set("facts.occupation", match[1]);
+  }
   if ((match = value.match(/^我(?:不喜欢|讨厌|怕)\s*(.{1,24})$/))) taboo(match[1]);
   return changed;
 }
@@ -670,15 +676,20 @@ function extractMemoriesWithRules(userTexts, bucket = null, { chapterId = null, 
         push({ action: "ADD", target: "core", field: "importantDates", label: "生日", date });
       }
     }
-    // 城市迁移 / 当前位置：新信息覆盖旧的非 manual 城市。
-    if ((match = clean.match(/(?:我)?(?:搬到|搬来|现在住在|住在)\s*([^，。！？,.!?\s]{1,16})/))) {
+    // 城市迁移 / 当前位置：遇到“做/当/从事/工作”等动词立即截断城市，避免把职业并入城市。
+    if ((match = clean.match(/(?:我)?(?:搬到|搬来|现在住在|住在)\s*([^，。！？,.!?\s]{1,12}?)(?=(?:做|当|从事|工作|上班|生活|读书|上学)|[，。！？,.!?\s]|$)/))) {
       const value = sanitizeMemoryForPrompt(match[1].replace(/了$/, ""), 80);
       const action = coreAction("facts.city", value);
       if (action !== "NOOP") push({ action, target: "core", field: "facts.city", value });
-    } else if ((match = clean.match(/我在\s*([^，。！？,.!?\s]{1,16})(?:工作|上班|生活)/))) {
-      const value = sanitizeMemoryForPrompt(match[1], 80);
+    } else if ((match = clean.match(/我在\s*(?!(?:做|当|从事|工作|上班))([^，。！？,.!?\s]{1,12}?)(?=(?:做|当|从事|工作|上班|生活|读书|上学)|[，。！？,.!?\s]|$)/))) {
+      const value = sanitizeMemoryForPrompt(match[1].replace(/了$/, ""), 80);
       const action = coreAction("facts.city", value);
       if (action !== "NOOP") push({ action, target: "core", field: "facts.city", value });
+    }
+    if ((match = clean.match(/(?:搬到|搬来|现在住在|住在|我在)\s*[^，。！？,.!?\s]{1,12}?\s*(?:做|当|从事)\s*([^，。！？,.!?\s]{1,16})/))) {
+      const value = sanitizeMemoryForPrompt(match[1], 80);
+      const action = coreAction("facts.occupation", value);
+      if (action !== "NOOP") push({ action, target: "core", field: "facts.occupation", value });
     }
     if ((match = clean.match(/我(?:现在|目前)?是(?:一名|一个)?\s*([^，。！？,.!?\s]{1,20})/))) {
       const value = sanitizeMemoryForPrompt(match[1], 80);

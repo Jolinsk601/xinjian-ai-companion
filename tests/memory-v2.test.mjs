@@ -470,3 +470,19 @@ test("without an API key the chat endpoint degrades gracefully and rule-based me
     rmSync(dataDir, { recursive: true, force: true });
   }
 });
+
+
+test("rule fallback splits city from action verbs and extracts occupation (深圳 / 产品)", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "xinjian-v2-rule-occupation-"));
+  try {
+    const { store } = createStore(dataDir);
+    const operations = extractMemoriesWithRules(["我叫小满，最近刚搬到深圳做产品"], store.getBucketSnapshot("client_v2_rule", "lin"));
+    await store.applyOperations("client_v2_rule", "lin", operations, { source: "auto" });
+    const state = store.getCharState("client_v2_rule", "lin");
+    assert.equal(state.coreProfile.nickname.value, "小满");
+    assert.equal(state.coreProfile.facts.city.value, "深圳");
+    assert.equal(state.coreProfile.facts.occupation.value, "产品");
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});

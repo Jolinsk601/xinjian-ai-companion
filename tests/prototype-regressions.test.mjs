@@ -194,7 +194,7 @@ test("daily quota and memory slots follow RuntimeConfig values", async () => {
   assert.equal(result.memberQuota.limit, 60);
   assert.equal(result.freeCount, 4);
   assert.equal(result.memberSlots, 18);
-  assert.match(result.memoryHtml, /容量：4\/4，开通会员可扩容到 18 条/);
+  assert.match(result.memoryHtml, /情景回忆容量：4\/4（核心画像常驻不占名额），开通会员可扩容到 18 条/);
   assert.match(result.chatHtml, /今日剩余 7\/7 条/);
 });
 
@@ -355,8 +355,8 @@ test("chat back button returns to the latest parent page and memory returns to d
   assert.doesNotMatch(appSource, /history\.back/);
   assert.match(appSource, /location\.hash = this\.chatReturnHash \|\| "#\/"/);
   assert.doesNotMatch(indexHtml, /\?v=8\b/);
-  assert.match(indexHtml, /styles\.css\?v=10/);
-  assert.match(indexHtml, /app\.js\?v=10/);
+  assert.match(indexHtml, /styles\.css\?v=11/);
+  assert.match(indexHtml, /app\.js\?v=11/);
 
   vm.runInContext(appSource.replace(/\nApp\.start\(\);\s*$/, "\n"), context, { filename: "app.js" });
   vm.runInContext("Store.state.ageOk = true;", context);
