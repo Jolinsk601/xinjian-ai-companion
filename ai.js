@@ -50,7 +50,7 @@ const AI = {
     const chapterId = Store.state.currentChapter[char.id];
     const chapter = chapterId ? Store.chapter(chapterId) : null;
     const messages = [];
-    history.slice(-16).forEach(message => {
+    history.slice(-80).forEach(message => {
       if (message.role === "user") messages.push({ role: "user", content: message.text });
       if (message.role === "char") messages.push({ role: "assistant", content: message.text });
     });
@@ -63,7 +63,12 @@ const AI = {
     };
     if (!isSeedCharacter) payload.character = { name: char.name, persona: char.persona };
     if (chapter && !isSeedChapter) {
-      payload.chapter = { no: chapter.no, title: chapter.title, summary: chapter.summary };
+      payload.chapter = {
+        no: chapter.no,
+        title: chapter.title,
+        summary: chapter.summary,
+        goal: chapter.goal ? { prompt: chapter.goal.prompt } : undefined
+      };
     }
 
     let response;

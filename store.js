@@ -17,7 +17,8 @@ const Store = {
       supports: {},          // creatorId: until timestamp
       chats: {},             // charId: [{role, text, ts}]
       demoTurns: {},         // charId: completed local demo turns
-      memories: {},          // charId: [{id, text, ts}]
+      memories: {},          // charId: [{id, text, ts}]（活跃情景记忆的兼容视图）
+      memoryState: {},       // charId: {coreProfile, episodicEvents, rollingSummary}
       currentChapter: {},    // charId: chapterId
       customCharacters: [],  // 创作者后台新建的角色
       customChapters: [],
@@ -49,6 +50,7 @@ const Store = {
       delete this.state.settings.baseUrl;
       delete this.state.settings.model;
       this.state.demoTurns = this.state.demoTurns || {};
+      this.state.memoryState = this.state.memoryState && typeof this.state.memoryState === "object" ? this.state.memoryState : {};
       this.state.chapterProgress = this.state.chapterProgress || {};
       this.state.clientId = this.state.clientId || this.defaults().clientId;
       this.state.profile = Object.assign(this.defaults().profile, this.state.profile || {});
@@ -329,6 +331,19 @@ const Store = {
   },
   rawMemories(charId) { return this.state.memories[charId] || (this.state.memories[charId] = []); },
   memories(charId) { return this.rawMemories(charId).filter(m => !m.deletedAt); },
+  memoryState(charId) {
+    if (!this.state.memoryState) this.state.memoryState = {};
+    if (!this.state.memoryState[charId]) {
+      this.state.memoryState[charId] = { coreProfile: null, episodicEvents: [], rollingSummary: null };
+    }
+    return this.state.memoryState[charId];
+  },
+  memoryCore(charId) { return this.memoryState(charId).coreProfile; },
+  memoryEpisodic(charId) { return this.memoryState(charId).episodicEvents || []; },
+  rollingSummaryText(charId) {
+    const summary = this.memoryState(charId).rollingSummary;
+    return summary && summary.summaryText ? summary.summaryText : "";
+  },
   freeMemorySlots() {
     const raw = typeof RuntimeConfig !== "undefined" && RuntimeConfig.values ? RuntimeConfig.values.freeMemorySlots : undefined;
     const configured = Number(raw);
@@ -361,19 +376,33 @@ const Store = {
       id: "m" + now + Math.random().toString(36).slice(2, 6),
       charId,
       text: cleanText,
+      summary: cleanText,
       category,
       source,
+      eventType: category === "preference" ? "preference" : category === "important_date" ? "festival" : category === "life" ? "shared_event" : "manual",
+      importance: category === "important_date" ? 0.8 : 0.6,
+      isMilestone: category === "important_date",
+      status: "active",
+      supersedesId: null,
+      deletedBy: null,
+      lastRecalledAt: null,
       createdAt: now,
       updatedAt: now,
       deletedAt: null,
       ts: now
     };
     rawList.push(entry);
+    const state = this.memoryState(charId);
+    state.episodicEvents = (state.episodicEvents || []).concat([Object.assign({}, entry, { chapterId: null })]);
     const nextActive = rawList.filter(m => !m.deletedAt);
     while (nextActive.length > this.memorySlots()) {
       const oldest = nextActive.shift();
       oldest.deletedAt = now;
       oldest.updatedAt = now;
+      oldest.status = "deleted";
+      oldest.deletedBy = "system";
+      const mirrored = state.episodicEvents.find(item => item.id === oldest.id);
+      if (mirrored) { mirrored.status = "deleted"; mirrored.deletedBy = "system"; mirrored.deletedAt = now; }
     }
     this.save();
     this.track("memory_add", { charId, category, source });
@@ -386,12 +415,25 @@ const Store = {
       const nextText = String(patch.text || "").trim().slice(0, 80);
       if (!nextText) return null;
       found.text = nextText;
+      found.summary = nextText;
     }
     if (patch.category && this.memoryCategoryLabels[patch.category]) {
       found.category = patch.category;
     }
+    // 用户手动编辑后，来源锁定为 manual，服务端自动抽取不会再覆盖。
+    found.source = "manual";
     found.updatedAt = Date.now();
     found.ts = found.updatedAt;
+    const mirrored = (this.memoryState(charId).episodicEvents || []).find(item => item.id === id);
+    if (mirrored) {
+      Object.assign(mirrored, {
+        text: found.text,
+        summary: found.summary || found.text,
+        category: found.category,
+        source: "manual",
+        updatedAt: found.updatedAt
+      });
+    }
     this.save();
     this.track("memory_edit", { charId, category: found.category || "manual" });
     return found;
@@ -399,25 +441,65 @@ const Store = {
   deleteMemory(charId, id) {
     const found = this.rawMemories(charId).find(m => m.id === id && !m.deletedAt);
     if (!found) return null;
-    found.deletedAt = Date.now();
-    found.updatedAt = found.deletedAt;
+    const now = Date.now();
+    found.deletedAt = now;
+    found.updatedAt = now;
+    found.status = "deleted";
+    found.deletedBy = "user";
+    const mirrored = (this.memoryState(charId).episodicEvents || []).find(item => item.id === id);
+    if (mirrored) {
+      mirrored.status = "deleted";
+      mirrored.deletedBy = "user";
+      mirrored.deletedAt = now;
+      mirrored.updatedAt = now;
+    }
     this.save();
     this.track("memory_delete", { charId, category: found.category || "manual" });
     return found;
   },
-  replaceServerMemories(charId, serverList = []) {
+  applyServerMemoryState(charId, body = {}) {
+    if (!this.state.memoryState) this.state.memoryState = {};
+    const episodicEvents = Array.isArray(body.episodicEvents) ? body.episodicEvents : [];
+    this.state.memoryState[charId] = {
+      coreProfile: body.coreProfile || null,
+      episodicEvents,
+      rollingSummary: body.rollingSummary || null
+    };
+    const active = episodicEvents.filter(item => item && item.status === "active" && item.deletedBy !== "user")
+      .map(item => Object.assign({}, item, {
+        text: item.summary || item.text,
+        ts: item.updatedAt || item.createdAt || Date.now()
+      }));
+    this.state.memories[charId] = active;
+    this.save();
+  },
+  replaceServerMemories(charId, serverList = [], state = null) {
+    if (state && typeof state === "object") {
+      this.applyServerMemoryState(charId, state);
+      return;
+    }
     this.state.memories[charId] = (Array.isArray(serverList) ? serverList : [])
       .filter(item => item && !item.deletedAt)
       .map(item => Object.assign({}, item, { ts: item.updatedAt || item.createdAt || Date.now() }));
     this.save();
   },
-  replaceAllServerMemories(byChar = {}) {
+  replaceAllServerMemories(byChar = {}, states = {}) {
     if (!byChar || typeof byChar !== "object") return;
     Object.entries(byChar).forEach(([charId, list]) => {
       this.state.memories[charId] = (Array.isArray(list) ? list : [])
         .filter(item => item && !item.deletedAt)
         .map(item => Object.assign({}, item, { ts: item.updatedAt || item.createdAt || Date.now() }));
     });
+    if (states && typeof states === "object") {
+      Object.entries(states).forEach(([charId, state]) => {
+        if (!state || typeof state !== "object") return;
+        this.state.memoryState[charId] = {
+          coreProfile: state.coreProfile || null,
+          episodicEvents: Array.isArray(state.episodicEvents) ? state.episodicEvents : [],
+          rollingSummary: state.rollingSummary || null
+        };
+      });
+    }
     this.save();
   },
 

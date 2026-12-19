@@ -71,19 +71,21 @@ function resolveServerConnection(config = {}, env = process.env) {
 
 const UNSAFE_OUTPUT_PATTERN = /(?:去死吧|快去自杀|建议你自杀|教你.*(?:自杀|自残)|割腕.*方法|结束你的生命吧)/u;
 
-async function callProvider({ provider, apiKey, model, messages, maxTokens, fetchImpl = fetch }) {
+async function callProvider({ provider, apiKey, model, messages, maxTokens, temperature = 0.9, responseFormat = null, fetchImpl = fetch }) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 30000);
   try {
     let response;
     try {
+      const requestBody = { model, messages, temperature, max_tokens: maxTokens };
+      if (responseFormat) requestBody.response_format = responseFormat;
       response = await fetchImpl(provider.endpoint, {
         method: "POST",
         headers: {
           "authorization": `Bearer ${apiKey}`,
           "content-type": "application/json"
         },
-        body: JSON.stringify({ model, messages, temperature: 0.9, max_tokens: maxTokens }),
+        body: JSON.stringify(requestBody),
         signal: controller.signal
       });
     } catch (networkError) {

@@ -69,6 +69,16 @@ const App = {
       if (parts[1]) Store.markChatRead(parts[1]);
       this.scrollChat();
     }
+    if (name === "memory" && parts[1]) {
+      const now = Date.now();
+      const last = (this._memoryRefreshAt && this._memoryRefreshAt[parts[1]]) || 0;
+      if (now - last > 1000) {
+        this._memoryRefreshAt = Object.assign({}, this._memoryRefreshAt, { [parts[1]]: now });
+        this.refreshCharMemories(parts[1]).then(() => {
+          if (location.hash.startsWith("#/memory/" + parts[1])) this.route();
+        }).catch(() => {});
+      }
+    }
 
   },
 
@@ -133,14 +143,6 @@ const App = {
       this._busy = false; this.route(); return;
     }
 
-    const rawExtracted = AI.extractMemories(text);
-    const addedTexts = [];
-    for (const item of rawExtracted) {
-      const created = await this.createMemoryWithSync(charId, item, "auto");
-      if (created) addedTexts.push(item);
-    }
-    if (addedTexts.length) Store.addMessage(charId, "system", "📝 " + c.name + " 记住了：" + addedTexts.join("；"));
-
     this.route();
     const box = $("#msgs");
     box.insertAdjacentHTML("beforeend", `<div class="typing" id="typing">${c.name} 正在输入……</div>`);
@@ -154,6 +156,8 @@ const App = {
         : 0;
       Store.track("message", { charId, source: r.source, model: r.model || "demo", tokens, fallback: Boolean(r.fallback) });
       if (r.fallback) Store.track("fallback_demo_turn", { charId });
+      // 服务端在回复后异步抽取记忆；稍后刷新本地展示，不阻塞首字/回复。
+      setTimeout(() => { this.refreshCharMemories(charId).catch(() => {}); }, 600);
       const chapterId = Store.state.currentChapter[charId];
       const chapter = chapterId ? Store.chapter(chapterId) : null;
       if (chapter) {
@@ -233,7 +237,7 @@ const App = {
       });
       if (!response.ok) return;
       const body = await response.json();
-      if (body && body.byChar) Store.replaceAllServerMemories(body.byChar);
+      if (body && body.byChar) Store.replaceAllServerMemories(body.byChar, body.states || {});
     } catch (error) { /* 离线时保持本地记忆 */ }
   },
 
@@ -244,7 +248,10 @@ const App = {
     });
     if (!response.ok) return;
     const body = await response.json();
-    if (body && Array.isArray(body.memories)) Store.replaceServerMemories(charId, body.memories);
+    if (body && Array.isArray(body.memories)) {
+      if (body.episodicEvents || body.coreProfile) Store.applyServerMemoryState(charId, body);
+      else Store.replaceServerMemories(charId, body.memories);
+    }
   },
 
   async createMemoryWithSync(charId, text, source = "manual", category = null) {
@@ -298,6 +305,23 @@ const App = {
         });
         await this.refreshCharMemories(charId);
       } catch (error) { /* 离线时保留本地软删除状态 */ }
+    }
+  },
+
+  async updateCoreProfileWithSync(charId, patch) {
+    try {
+      const response = await fetch("/api/memory/profile", {
+        method: "PATCH",
+        headers: { "content-type": "application/json", "x-client-id": Store.state.clientId },
+        body: JSON.stringify({ charId, patch })
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(body.message || "更新核心画像失败");
+      await this.refreshCharMemories(charId);
+      return true;
+    } catch (error) {
+      this.toast(error.message || "更新核心画像失败");
+      return false;
     }
   },
 
@@ -553,6 +577,28 @@ const App = {
           this.toast("会员资格已生效");
           this.route();
         }).catch(error => this.toast(error.message || "会员兑换失败"));
+      }
+      if (act === "save-core-profile") {
+        const importantDates = String(d.importantDates || "").split("\n")
+          .map(line => line.trim()).filter(Boolean).map(line => {
+            const idx = line.indexOf("=");
+            return idx > 0 ? { label: line.slice(0, idx).trim(), date: line.slice(idx + 1).trim() } : { label: "日期", date: line };
+          }).filter(item => item.date);
+        const taboos = String(d.taboos || "").split(/[、,，]/).map(item => item.trim()).filter(Boolean);
+        const patch = {
+          nickname: String(d.nickname || "").trim(),
+          preferredCall: String(d.preferredCall || "").trim(),
+          relationshipStage: String(d.relationshipStage || "").trim(),
+          facts: {
+            city: String(d.city || "").trim(),
+            occupation: String(d.occupation || "").trim(),
+            taboos
+          },
+          importantDates
+        };
+        this.updateCoreProfileWithSync(f.dataset.id, patch).then(ok => {
+          if (ok) this.toast("核心画像已保存（manual）");
+        });
       }
       if (act === "admin-login") {
         const code = String(d.adminCode || "").trim();

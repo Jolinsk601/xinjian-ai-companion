@@ -7,13 +7,20 @@ const { createStorage } = require("./src/storage");
 const { createEventStore } = require("./src/events");
 const { createUsageStore } = require("./src/usage");
 const { buildDashboard, verifyAdminAccess } = require("./src/dashboard");
-const { createMemoryStore } = require("./src/memory");
+const {
+  createMemoryStore,
+  buildExtractionPrompt,
+  buildRollingSummaryPrompt,
+  extractMemoriesWithRules,
+  parseExtractionOutput,
+  summarizeRoundsWithRules
+} = require("./src/memory");
 const { createAccessGate } = require("./src/access-gate");
 const { createMembershipStore } = require("./src/membership");
 const { createSessionManager } = require("./src/session");
 const { createRateLimiter } = require("./src/rate-limit");
 const { detectCrisis } = require("./src/safety");
-const { buildSystemPrompt, loadSeedData } = require("./src/prompt");
+const { composeChatContext, loadSeedData } = require("./src/prompt");
 
 const projectRoot = path.resolve(__dirname, "..");
 const configPath = path.join(__dirname, "config.json");
@@ -187,7 +194,7 @@ function readBody(request, limit = 20000) {
 }
 
 function validateMessages(messages) {
-  if (!Array.isArray(messages) || !messages.length || messages.length > 17) {
+  if (!Array.isArray(messages) || !messages.length || messages.length > 121) {
     throw Object.assign(new Error("对话历史格式无效"), { status: 400, code: "invalid_messages" });
   }
   return messages.map(message => {
@@ -305,6 +312,116 @@ function createAppServer(options = {}) {
     }
   }
 
+  let memoryQueue = Promise.resolve();
+
+  function scheduleMemoryTask(task) {
+    const run = memoryQueue.then(task, task);
+    memoryQueue = run.catch(() => {});
+    return run;
+  }
+
+  async function requestExtractionOperations(connection, { memoryState, userTexts, chapterId }) {
+    const result = await callProvider({
+      ...connection,
+      messages: buildExtractionPrompt({ memoryState, userTexts, chapterId }),
+      maxTokens: 900,
+      temperature: 0.2,
+      responseFormat: { type: "json_object" },
+      fetchImpl
+    });
+    return parseExtractionOutput(result.text);
+  }
+
+  async function requestRollingSummary(connection, plan, maxTokens = 400) {
+    const result = await callProvider({
+      ...connection,
+      messages: buildRollingSummaryPrompt({
+        previousSummary: plan.previousSummary,
+        rounds: plan.rounds,
+        maxTokens
+      }),
+      maxTokens: 700,
+      temperature: 0.2,
+      fetchImpl
+    });
+    return String(result.text || "").trim();
+  }
+
+  async function runMemoryUpdate({ clientId, charId, messages, chapterId, connection }) {
+    if (!/^[A-Za-z0-9_-]{1,80}$/.test(charId)) return;
+    const userMessages = (Array.isArray(messages) ? messages : [])
+      .filter(message => message && message.role === "user")
+      .map(message => String(message.content || "").trim())
+      .filter(Boolean);
+    if (!userMessages.length) return;
+    if (userMessages.some(text => detectCrisis(text))) return;
+    const lastUserText = userMessages[userMessages.length - 1];
+    const turnInfo = memoryStore.recordUserTurn(clientId, charId, {
+      historyRounds: userMessages.length,
+      lastUserText
+    });
+    try {
+      const summaryPlan = memoryStore.planRollingSummary(clientId, charId, { messages });
+      if (summaryPlan) {
+        let summaryText = "";
+        if (connection) {
+          try {
+            summaryText = await requestRollingSummary(connection, summaryPlan, 400);
+          } catch (error) {
+            summaryText = "";
+          }
+        }
+        if (!summaryText) {
+          summaryText = summarizeRoundsWithRules(summaryPlan.rounds, summaryPlan.previousSummary, 400);
+        }
+        await memoryStore.applyRollingSummary(clientId, charId, {
+          summaryText,
+          summarizedUpToTurn: summaryPlan.cutoff
+        });
+      }
+
+      if (turnInfo.shouldExtract) {
+        const memoryState = memoryStore.getPromptMemoryState(clientId, charId);
+        let operations = null;
+        if (connection) {
+          try {
+            operations = await requestExtractionOperations(connection, {
+              memoryState,
+              userTexts: userMessages.slice(-8),
+              chapterId
+            });
+          } catch (error) {
+            operations = null;
+          }
+        }
+        if (!Array.isArray(operations)) {
+          operations = extractMemoriesWithRules(userMessages.slice(-8), memoryStore.getBucketSnapshot(clientId, charId), {
+            chapterId
+          });
+        }
+        await memoryStore.applyOperations(clientId, charId, operations, {
+          source: "auto",
+          chapterId,
+          isMember: membershipStore.isMember(clientId)
+        });
+        await memoryStore.markExtractionTurn(clientId, charId, turnInfo.totalUserTurns);
+      }
+    } finally {
+      try {
+        await memoryStore.persist();
+      } catch (error) {
+        /* 异步记忆更新失败不影响主对话响应 */
+      }
+    }
+  }
+
+  function scheduleMemoryUpdate(args) {
+    // 主聊天响应后异步触发；队列串行化，且不消耗用户主对话配额。
+    const task = scheduleMemoryTask(() => runMemoryUpdate(args));
+    task.catch(() => {});
+    return task;
+  }
+
   const server = http.createServer(async (request, response) => {
     const url = new URL(request.url, "http://localhost");
 
@@ -411,9 +528,19 @@ function createAppServer(options = {}) {
           const charId = url.searchParams.get("charId");
           if (charId !== null && charId.trim() !== "") {
             const trimmed = charId.trim();
-            return sendJson(response, 200, { charId: trimmed, memories: memoryStore.listActive(clientId, trimmed) });
+            const state = memoryStore.getCharState(clientId, trimmed);
+            return sendJson(response, 200, {
+              charId: trimmed,
+              memories: memoryStore.listActive(clientId, trimmed),
+              coreProfile: state.coreProfile,
+              episodicEvents: state.episodicEvents,
+              rollingSummary: state.rollingSummary
+            });
           }
-          return sendJson(response, 200, { byChar: memoryStore.listAllByClient(clientId) });
+          return sendJson(response, 200, {
+            byChar: memoryStore.listAllByClient(clientId),
+            states: memoryStore.listAllStates(clientId)
+          });
         }
         if (request.method === "POST") {
           enforceRateLimit("memory", clientId, request, rateLimits.memoryWritesPerMinute);
@@ -436,6 +563,24 @@ function createAppServer(options = {}) {
           return sendJson(response, result.created ? 201 : 200, { ok: true, ...result });
         }
         return sendJson(response, 405, { error: "method_not_allowed" });
+      }
+
+      if (url.pathname === "/api/memory/profile") {
+        if (request.method !== "PATCH" && request.method !== "POST") {
+          return sendJson(response, 405, { error: "method_not_allowed" });
+        }
+        const clientId = requireClientId(request, response);
+        enforceRateLimit("memory", clientId, request, rateLimits.memoryWritesPerMinute);
+        const body = await readBody(request);
+        const charId = String(body && body.charId || "").trim();
+        const patch = body && body.patch && typeof body.patch === "object" ? body.patch : body;
+        const coreProfile = await memoryStore.updateCoreProfile(clientId, charId, patch, { source: "manual" });
+        await eventStore.record({
+          type: "memory_edit",
+          clientId,
+          meta: { charId, category: "manual", source: "manual" }
+        });
+        return sendJson(response, 200, { ok: true, coreProfile });
       }
 
       const memoryMatch = url.pathname.match(/^\/api\/memory\/([A-Za-z0-9_-]{2,80})$/);
@@ -540,7 +685,7 @@ function createAppServer(options = {}) {
 
       if (url.pathname === "/api/chat") {
         if (request.method !== "POST") return sendJson(response, 405, { error: "method_not_allowed" });
-        const body = await readBody(request, config.maxChatBodyBytes || 60000);
+        const body = await readBody(request, config.maxChatBodyBytes || 131072);
         rejectClientProvidedCredentials(body);
         const clientId = requireClientId(request, response);
         const messages = validateMessages(body.messages);
@@ -558,7 +703,16 @@ function createAppServer(options = {}) {
           return sendJson(response, 422, { error: "crisis_blocked", message: "该消息需要显示危机支持信息" });
         }
 
-        const connection = resolveServerConnection(config, process.env);
+        let connection;
+        try {
+          connection = resolveServerConnection(config, process.env);
+        } catch (connectionError) {
+          if (connectionError && connectionError.code === "ai_service_unavailable") {
+            // 无 API Key 时仍按规则异步抽取记忆，随后由外层返回 503 并走本地演示回复。
+            scheduleMemoryUpdate({ clientId, charId, messages, chapterId, connection: null });
+          }
+          throw connectionError;
+        }
         const freeLimit = Number(config.freeDailyRequestLimit) || Number(config.dailyRequestLimit) || 10;
         const memberLimit = Number(config.memberDailyRequestLimit) || 80;
         const userLimit = isMember ? memberLimit : freeLimit;
@@ -591,18 +745,24 @@ function createAppServer(options = {}) {
         }
 
         const startedAt = Date.now();
-        const activeMemories = /^[A-Za-z0-9_-]{1,80}$/.test(charId)
-          ? memoryStore.listActive(clientId, charId)
-          : [];
-        const systemPrompt = buildSystemPrompt({
+        const memoryState = /^[A-Za-z0-9_-]{1,80}$/.test(charId)
+          ? memoryStore.getPromptMemoryState(clientId, charId)
+          : null;
+        const context = composeChatContext({
           charId,
           character: body.character,
           chapterId,
           chapter: body.chapter,
-          memories: activeMemories,
-          seedData
+          messages,
+          memoryState,
+          seedData,
+          now: Date.now(),
+          maxTokens: config.contextTokenBudget || 4000
         });
-        const effectiveMessages = [{ role: "system", content: systemPrompt }, ...messages];
+        const effectiveMessages = context.messages;
+        if (memoryState && context.recalledIds.length) {
+          memoryStore.markRecalled(clientId, charId, context.recalledIds).catch(() => {});
+        }
 
         try {
           const result = await callProvider({
@@ -627,7 +787,7 @@ function createAppServer(options = {}) {
               ...tokenCounts
             }
           });
-          return sendJson(response, 200, {
+          sendJson(response, 200, {
             ok: true,
             provider: connection.provider.id,
             model: connection.model,
@@ -638,8 +798,15 @@ function createAppServer(options = {}) {
               limit: userLimit,
               remaining: quota.remaining,
               isMember
+            },
+            context: {
+              tokens: context.breakdown.totalTokens,
+              budget: context.breakdown.maxTokens,
+              historyRounds: context.breakdown.historyRounds
             }
           });
+          scheduleMemoryUpdate({ clientId, charId, messages, chapterId, connection });
+          return;
         } catch (providerError) {
           try {
             await usageStore.refundDailyQuota(clientId, quota.day);
@@ -687,7 +854,8 @@ function createAppServer(options = {}) {
     accessGate,
     membershipStore,
     sessionManager,
-    rateLimiter
+    rateLimiter,
+    waitForMemoryTasks: () => memoryQueue
   };
   return server;
 }

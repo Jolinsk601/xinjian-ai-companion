@@ -99,7 +99,7 @@ test("memory CRUD enforces clientId+charId isolation, 5 categories, soft delete 
 
       // Raw memories.json keeps soft-deleted audit record; events.jsonl has ops/categories ONLY and zero memory text
       const rawMemories = JSON.parse(readFileSync(join(dataDir, "memories.json"), "utf8"));
-      const storedRecord = rawMemories.byClient.client_mem_u001.lin[0];
+      const storedRecord = rawMemories.byClient.client_mem_u001.lin.episodicEvents[0];
       assert.equal(storedRecord.id, created.id);
       assert.equal(typeof storedRecord.deletedAt, "number");
 
@@ -188,7 +188,7 @@ test("soft-deleted memory is never recalled across 3 consecutive chat turns", as
   const mockProvider = async (_url, options) => {
     const payload = JSON.parse(options.body);
     const sys = payload.messages.find(m => m.role === "system");
-    outboundSystemPrompts.push(sys ? sys.content : "");
+    if (sys && sys.content.includes("你是林晏")) outboundSystemPrompts.push(sys.content);
     return new Response(JSON.stringify({
       choices: [{ message: { content: "好的，我在听。" } }],
       usage: { total_tokens: 20 }
@@ -220,7 +220,7 @@ test("soft-deleted memory is never recalled across 3 consecutive chat turns", as
         body: JSON.stringify({
           charId: "lin",
           messages: [
-            { role: "user", content: "你还记得我的习惯吗？" }
+            { role: "user", content: "你还记得我的习惯和暗号吗？" }
           ]
         })
       });
@@ -233,9 +233,9 @@ test("soft-deleted memory is never recalled across 3 consecutive chat turns", as
 
       // Consecutive 3 turns after deletion: server-assembled prompt must not recall deleted memory
       const turnInputs = [
-        { user: "第一轮：今天下雨了" },
-        { user: "第二轮：推荐一杯热饮吧" },
-        { user: "第三轮：你还记得我的暗号吗" }
+        { user: "第一轮：今天下雨了，你还记得我喜欢什么吗" },
+        { user: "第二轮：推荐一杯热饮吧，我喜欢燕麦拿铁" },
+        { user: "第三轮：我喜欢燕麦拿铁，你还记得我的暗号吗" }
       ];
 
       for (const turn of turnInputs) {

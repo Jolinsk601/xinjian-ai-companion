@@ -195,7 +195,7 @@ test("backup and restore scripts verify SHA-256 checksums and recover full state
       const restored = restoreBackup({ backupDir, dataDir, backupRoot });
       assert.equal(restored.restoredFiles.includes("memories.json"), true);
       const restoredMemories = JSON.parse(readFileSync(join(dataDir, "memories.json"), "utf8"));
-      assert.equal(restoredMemories.byClient.client_backup_01.lin[0].text, "我喜欢热可可");
+      assert.equal(restoredMemories.byClient.client_backup_01.lin.episodicEvents[0].summary, "我喜欢热可可");
 
       // Tamper with backup file -> restore rejects with checksum mismatch
       writeFileSync(join(backupDir, "memories.json"), "{\"tampered\":true}", "utf8");

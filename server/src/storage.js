@@ -93,6 +93,30 @@ function createStorage(options = {}) {
     });
   }
 
+  // 仅用于启动阶段的一次性数据迁移（此时异步写队列尚未开始工作）。
+  function writeJsonSync(name, data) {
+    const filePath = resolveFile(name);
+    const bakPath = `${filePath}.bak`;
+    const serialized = `${JSON.stringify(data, null, 2)}\n`;
+    if (fs.existsSync(filePath)) {
+      try {
+        JSON.parse(fs.readFileSync(filePath, "utf8"));
+        fs.copyFileSync(filePath, bakPath);
+      } catch {
+        /* 当前文件已损坏时不覆盖有效 .bak */
+      }
+    }
+    const tmpPath = `${filePath}.${process.pid}.${Date.now()}.${tempSeq += 1}.sync.tmp`;
+    const fd = fs.openSync(tmpPath, "w", 0o600);
+    try {
+      fs.writeFileSync(fd, serialized, "utf8");
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+    fs.renameSync(tmpPath, filePath);
+  }
+
   function parseJsonlContent(raw) {
     const records = [];
     for (const line of String(raw || "").split("\n")) {
@@ -181,6 +205,7 @@ function createStorage(options = {}) {
     resolveFile,
     readJsonSync,
     writeJsonAtomic,
+    writeJsonSync,
     readJsonlSync,
     appendJsonl,
     flush

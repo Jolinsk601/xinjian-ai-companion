@@ -15,5 +15,6 @@
   "estimatedCostPer1kTokensRmb": 0.002,
   "maxEvents": 20000,
   "maxEventBytes": 5242880,
-  "maxCustomChaptersPerClient": 50
+  "maxCustomChaptersPerClient": 50,
+  "contextTokenBudget": 4000
 }

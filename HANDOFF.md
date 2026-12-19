@@ -23,7 +23,8 @@
 - 下一章前置守卫；
 - 服务端 JSONL/JSON 原子持久化（`events.jsonl`、`usage.json`、`custom-chapters.json`）、`.bak` 损坏恢复与严格脱敏；
 - 客户端全链路事件上报（`POST /api/events`）与独立管理员口令保护的 14 项全局漏斗看板（`GET /api/dashboard`）；
-- 服务端记忆 CRUD、软删除、5 类分类、5/25 容量限制与 `/api/chat` 权威召回剔除；
+- 服务端记忆 CRUD、软删除、5/25 容量限制与 `/api/chat` 权威召回剔除；
+- 记忆 V2 Phase 1：三层结构（coreProfile / episodicEvents / rollingSummary）、V1 扁平 JSON 无损迁移、服务端异步四态裁决抽取、滚动剧情摘要、三维召回评分与 4,000 Token 硬预算上下文编排；
 - 服务端统一组装角色人设、安全规则与只读记忆数据块，拒绝客户端传入 `system` 消息；
 - 会员资格由服务端白名单 / 一次性兑换码判定，`/api/chat` 忽略请求体中的 `isMember`；
 - HMAC 签名 `HttpOnly` 会话 Cookie 兜底绑定 `clientId`，`/api/events`、`/api/memory` 写操作与 `/api/chapter/complete` 增加写接口限流；
@@ -32,7 +33,7 @@
 - `TEST_ACCESS_CODE` 封闭内测邀请口令门禁（HMAC `HttpOnly` Cookie + 防爆破限流）、模型输出安全拦截与断网/超时/错 Key 归一化；
 - SHA-256 校验一键备份/恢复脚本（`npm run backup` / `npm run restore`）、真实模型安全冒烟脚本（`npm run smoke:provider`）与内测部署手册 [`DEPLOY_BETA.md`](DEPLOY_BETA.md)；
 - 移动端 `100dvh`、底部安全区与 `16px` 防自动缩放适配，以及 7 章沉浸剧情扩写与聊天体验打磨；
-- 39 项自动化测试（含 P0 安全回归）。
+- 50 项自动化测试（含 P0 安全回归与 V2 记忆回归）。
 
 当前工程开发（阶段 0–4）已全部就绪，开测前仅需由项目负责人在本机使用自有真实 Key 跑一次 `npm run smoke:provider`（DeepSeek / OpenAI / SiliconFlow）并在物理手机上扫一眼最终内测链接即可启动首批 3 人种子测试。
 
@@ -96,7 +97,7 @@ npm run check
 
 当前证据：
 
-- 39 项 Node 自动化测试通过；
+- 50 项 Node 自动化测试通过；
 - 所有 JavaScript 文件通过 `node --check`；
 - 浏览器已验证 5 秒阅读计时；
 - 未达标时下一章被阻止；
@@ -135,8 +136,8 @@ npm run check
 │       ├── events.js             # 双重脱敏事件记录、客户端事件白名单与原始事件零误差复算
 │       ├── usage.js              # 每日用户/全局配额、章节达标与自定义章节目标持久化
 │       ├── dashboard.js          # 管理员常量时间鉴权与 14 项核心指标/有效解锁分成聚合
-│       ├── memory.js             # 按 clientId+charId 隔离的记忆 CRUD、软删除与只读记忆注入
-│       ├── prompt.js             # 服务端组装角色人设、安全规则、章节与记忆块
+│       ├── memory.js             # 三层记忆 V2、V1 迁移、异步抽取/冲突裁决/滚动摘要、只读注入
+│       ├── prompt.js             # 服务端组装人设/规则/章节、三维召回与 4,000 Token 预算编排
 │       ├── membership.js         # 服务端会员白名单、一次性兑换码与 membership.json 持久化
 │       ├── session.js            # HMAC 签名 clientId 会话 Cookie
 │       ├── rate-limit.js         # 写接口按 clientId + socket IP 限流
@@ -193,6 +194,21 @@ data.js → config.js → valid.js → store.js → ai.js → views.js → app.j
 - 未完成前一章时，下一章不会进入金币解锁；
 - 达标后才展示正常模拟扣币弹窗；
 - 状态 schema 已升级到 v2，旧版本的“已读”状态会重置，避免绕过新规则。
+
+### 4.4 记忆与上下文 V2 Phase 1
+
+- 每个 `clientId + charId` 使用三层结构（`server/data/memories.json`，schemaVersion 2）：
+  - `coreProfile`：昵称、希望被称呼、facts（城市/职业/禁忌等）、重要日期、关系阶段；每项记录 `source: manual | auto`，manual 字段永不被自动抽取覆盖，且不参与情景 FIFO 淘汰；
+  - `episodicEvents`：`id / eventType / summary / chapterId / importance / isMilestone / status / supersedesId / deletedBy / createdAt / lastRecalledAt`，仅 `active` 可被召回；
+  - `rollingSummary`：滑出最近 16 轮窗口的旧对话增量摘要（约 300–400 Token）。
+- 读取旧版扁平数组时自动无损迁移：旧记录全部保留为情景事件，并从可识别记录提升核心画像；`deletedAt` 记录迁移为 `deleted + deletedBy: user` 并加入防重抽 tombstone。
+- `/api/chat` 返回后异步非阻塞触发记忆维护（不阻塞回复、不消耗用户对话配额）：
+  - 冷启动前 3 轮每轮抽取；之后每新增 4 轮或历史超过 16 轮触发；
+  - 只从 user 消息抽取，assistant 台词不进入抽取提示词；危机轮跳过；
+  - 有 Key 时调用当前托管模型、强制严格 JSON，执行 `ADD / UPDATE / NOOP / INVALIDATE`；`UPDATE` 更新非 manual 核心字段或将旧事件置 `superseded` 并写 `supersedesId`；`INVALIDATE` 置 `deleted + deletedBy: system`；用户手动删除过的事实不再自动写入；
+  - 无 Key 时降级为规则抽取 + 简单冲突检测 + 确定性摘要。
+- `prompt.js` 使用轻量 Token 估算器将单轮输入硬控在 4,000 Token 内，预算顺序：人设/规则/章节目标（固定）→ coreProfile（常驻）→ Top 3–5 情景事件 → rollingSummary → 最近 10–16 轮（超限从最旧裁剪，尽量至少保留最近 6 轮）→ 当前输入（完整）。召回分数 `0.50*Sim + 0.25*Decay + 0.25*importance`，Sim 为中文 bigram/关键词同义匹配，< 0.45 不注入；严禁注入 superseded/deleted；所有记忆仍以只读分隔符与 data 声明包裹并清洗注入标记。
+- `#/memory/:id` 分段展示「核心画像（常驻）」与「情景回忆」，支持核心画像手动编辑（source=manual）及情景记忆增删改（删除 deletedBy=user）；保留左上角「← 返回发现」。
 
 ## 5. API 契约
 
@@ -274,7 +290,11 @@ Content-Type: application/json
 
 ### `GET / POST / PATCH / DELETE /api/memory`
 
-需要 `X-Client-Id` 或签名会话 Cookie，按服务端解析出的 `clientId + charId` 隔离持久化长期记忆（`server/data/memories.json`，配 `.bak` 备份；普通 5 条 / 服务端会员 25 条），支持 5 类分类与软删除时间戳审计；写入按 clientId + socket IP 限流。`/api/chat` 转发前权威过滤已软删除条目，并以只读数据块包裹记忆内容。
+需要 `X-Client-Id` 或签名会话 Cookie，按服务端解析出的 `clientId + charId` 隔离返回三层记忆：`memories`（活跃情景兼容视图）、`coreProfile`、`episodicEvents`（含状态审计）、`rollingSummary`。写入按 clientId + socket IP 限流；仅 5/25 容量限制作用于情景事件，核心画像不参与淘汰。`/api/chat` 仅注入 `status === "active"` 的条目，并以只读数据块包裹。
+
+### `PATCH /api/memory/profile`
+
+需要 `X-Client-Id` 或签名会话 Cookie，请求体 `{ "charId": "lin", "patch": { "nickname": "...", "preferredCall": "...", "facts": {...}, "importantDates": [...], "relationshipStage": "..." } }`，将提供的核心画像字段标记为 `source: "manual"`；后续自动抽取不得覆盖。
 
 ### `GET /api/auth/status`、`POST /api/auth/verify`、`POST /api/auth/logout`
 
@@ -387,7 +407,7 @@ server/data/usage.json
 - 测试口令阻止未授权访问；
 - DeepSeek、OpenAI 和 SiliconFlow 各通过真实调用；
 - iOS Safari、微信内浏览器、Android Chrome 各通过一次；
-- 39 项现有测试持续通过，并补充访问口令、安全边界与备份恢复测试。
+- 50 项现有测试持续通过，并补充访问口令、安全边界、备份恢复与 V2 记忆/上下文回归测试。
 
 ## 10. Git 历史与恢复点
 
@@ -415,4 +435,4 @@ aaf1eea chore: import original prototype baseline
 
 ## 12. 当前结论
 
-心笺已完成阶段 0–4 全部封闭内测工程建设（39 项自动化测试通过），并完成 P0 信任边界与安全补丁：产品核心剧情与陪伴闭环、服务端统一提示词与只读记忆注入、服务端会员 / 配额判定、签名会话 Cookie、写接口限流、公网无口令拒绝启动、上游失败退额度、扩展危机识别、JSONL/JSON 原子持久化、跨用户 14 项漏斗看板、长期记忆软删除与召回过滤、以及封闭内测口令门禁和一键备份恢复均已就绪。完成自有真实 Key 的 `npm run smoke:provider` 冒烟后，即可按“先 3 名种子用户 → 再 10–20 人”启动 7 天封闭内测（注意：本版本仅限受邀封闭内测，不可用于真钱交易或公开发布）。
+心笺已完成阶段 0–4 全部封闭内测工程建设（50 项自动化测试通过），并完成 P0 信任边界与安全补丁及记忆与上下文 V2 Phase 1：产品核心剧情与陪伴闭环、服务端统一提示词与只读记忆注入、服务端会员 / 配额判定、签名会话 Cookie、写接口限流、公网无口令拒绝启动、上游失败退额度、扩展危机识别、JSONL/JSON 原子持久化、跨用户 14 项漏斗看板、长期记忆软删除与召回过滤、以及封闭内测口令门禁和一键备份恢复均已就绪。完成自有真实 Key 的 `npm run smoke:provider` 冒烟后，即可按“先 3 名种子用户 → 再 10–20 人”启动 7 天封闭内测（注意：本版本仅限受邀封闭内测，不可用于真钱交易或公开发布）。

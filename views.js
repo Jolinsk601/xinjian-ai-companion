@@ -225,33 +225,87 @@ const Views = {
     const c = Store.character(id);
     if (!c) return `<p>角色不存在。</p>`;
     const list = Store.memories(id);
+    const core = Store.memoryCore(id) || {};
+    const coreValue = entry => entry && entry.value !== undefined && entry.value !== null ? entry.value : "";
+    const facts = core.facts || {};
+    const taboos = Array.isArray(facts.taboos && facts.taboos.value) ? facts.taboos.value : [];
+    const dates = Array.isArray(core.importantDates) ? core.importantDates : [];
+    const datesText = dates.map(item => `${item.label || "日期"}=${item.date || ""}`).join("\n");
     const categoryOptions = Object.entries(Store.memoryCategoryLabels)
       .map(([value, label]) => `<option value="${value}" ${value === "manual" ? "selected" : ""}>${esc(label)}</option>`)
       .join("");
+    const eventLabels = {
+      relationship_milestone: "关系里程碑",
+      shared_event: "共同经历",
+      festival: "纪念日",
+      preference: "喜好",
+      manual: "手动记录"
+    };
+    const coreSummary = [
+      coreValue(core.nickname) ? `<div><span class="tag">昵称</span> ${esc(coreValue(core.nickname))}</div>` : "",
+      coreValue(core.preferredCall) ? `<div><span class="tag">称呼</span> ${esc(coreValue(core.preferredCall))}</div>` : "",
+      coreValue(core.relationshipStage) ? `<div><span class="tag">关系阶段</span> ${esc(coreValue(core.relationshipStage))}</div>` : "",
+      coreValue(facts.city) ? `<div><span class="tag">城市</span> ${esc(coreValue(facts.city))}</div>` : "",
+      coreValue(facts.occupation) ? `<div><span class="tag">职业</span> ${esc(coreValue(facts.occupation))}</div>` : "",
+      taboos.length ? `<div><span class="tag">禁忌/不喜欢</span> ${esc(taboos.join("、"))}</div>` : "",
+      dates.length ? `<div><span class="tag">重要日期</span> ${esc(dates.map(item => `${item.label || "日期"}:${item.date || ""}`).join("、"))}</div>` : ""
+    ].filter(Boolean).join("") || '<p class="muted">还没有核心画像。手动填写后会标记为 manual，自动抽取不会覆盖。</p>';
+    const rolling = Store.rollingSummaryText(id);
     return `
       <a class="back-link" href="#/">← 返回发现</a>
       <h1>${esc(c.name)} 记得的事</h1>
-      <p class="muted">聊天中你主动说出的信息（如“我叫……”“我喜欢……”）会被记住，你可以随时编辑或删除（删除后后续对话不再召回）。容量：${list.length}/${Store.memorySlots()}${Store.isMember() ? "（会员）" : "，开通会员可扩容到 " + Store.memberMemorySlots() + " 条"}。</p>
+      <p class="muted">聊天中你主动说出的信息（如“我叫……”“我喜欢……”）会被记住，你可以随时编辑或删除（删除后后续对话不再召回）。容量：${list.length}/${Store.memorySlots()}${Store.isMember() ? "（会员）" : "，开通会员可扩容到 " + Store.memberMemorySlots() + " 条"}</p>
+
+      <h2>核心画像（常驻）</h2>
+      <div class="card">
+        ${coreSummary}
+        <details style="margin-top:10px">
+          <summary class="muted">手动编辑核心画像</summary>
+          <form data-act="save-core-profile" data-id="${id}" style="margin-top:10px">
+            <label>昵称</label>
+            <input class="field" name="nickname" maxlength="80" value="${esc(coreValue(core.nickname))}" placeholder="例如：阿雪">
+            <label>希望被称呼</label>
+            <input class="field" name="preferredCall" maxlength="80" value="${esc(coreValue(core.preferredCall))}" placeholder="例如：小雪">
+            <label>关系阶段</label>
+            <input class="field" name="relationshipStage" maxlength="80" value="${esc(coreValue(core.relationshipStage))}" placeholder="例如：熟悉的常客">
+            <label>城市</label>
+            <input class="field" name="city" maxlength="80" value="${esc(coreValue(facts.city))}" placeholder="例如：上海">
+            <label>职业</label>
+            <input class="field" name="occupation" maxlength="80" value="${esc(coreValue(facts.occupation))}" placeholder="例如：产品经理">
+            <label>禁忌 / 不喜欢（用顿号或逗号分隔）</label>
+            <input class="field" name="taboos" maxlength="300" value="${esc(taboos.join("、"))}" placeholder="例如：香菜、吵闹">
+            <label>重要日期（每行一个，格式：生日=1995-06-01）</label>
+            <textarea class="field" name="importantDates" rows="2" placeholder="生日=1995-06-01">${esc(datesText)}</textarea>
+            <button class="btn sm" type="submit" style="margin-top:10px">保存核心画像（manual）</button>
+          </form>
+        </details>
+      </div>
+
+      <h2>情景回忆</h2>
       <div class="card">
         ${list.map(m => {
           const edited = m.updatedAt && m.createdAt && m.updatedAt > m.createdAt;
+          const typeLabel = eventLabels[m.eventType] || Store.memoryCategoryLabel(m.category);
+          const importance = Number.isFinite(Number(m.importance)) ? ` · 重要度 ${Number(m.importance).toFixed(1)}` : "";
+          const manual = m.source === "manual" ? " · 手动" : " · 自动";
           return `<div class="mem">
             <div style="flex:1;min-width:0;padding-right:8px">
-              <div>${esc(m.text)}</div>
-              <div class="muted" style="margin-top:4px"><span class="tag" style="margin:0 6px 0 0">${esc(Store.memoryCategoryLabel(m.category))}</span>${fmtDate(m.updatedAt || m.createdAt || m.ts)}${edited ? " · 已编辑" : ""}</div>
+              <div>${esc(m.text || m.summary)}</div>
+              <div class="muted" style="margin-top:4px"><span class="tag" style="margin:0 6px 0 0">${esc(typeLabel)}</span>${fmtDate(m.updatedAt || m.createdAt || m.ts)}${importance}${manual}${edited ? " · 已编辑" : ""}</div>
             </div>
             <div class="row" style="gap:6px">
               <button class="btn sm ghost" data-act="edit-mem" data-char="${id}" data-id="${m.id}">编辑</button>
               <button class="btn sm ghost" data-act="del-mem" data-char="${id}" data-id="${m.id}">删除</button>
             </div>
           </div>`;
-        }).join("") || '<p class="muted">还没有记住任何事。试着告诉 TA“我叫……”或“我喜欢……”。</p>'}
+        }).join("") || '<p class="muted">还没有情景回忆。试着和 TA 聊聊最近发生的事。</p>'}
       </div>
       <form class="card" data-act="add-mem" data-id="${id}">
         <label>手动添加一条让 TA 记住的事</label>
         <select class="field" name="category" style="margin-bottom:8px">${categoryOptions}</select>
         <div class="row"><input class="field" name="text" maxlength="80" required placeholder="例如：我在做产品经理"><button class="btn sm" type="submit">添加</button></div>
       </form>
+      ${rolling ? `<h2>近期剧情摘要（滑出窗口）</h2><div class="card"><p class="soft" style="margin:0">${esc(rolling)}</p></div>` : ""}
       <button class="btn ghost block" data-act="export-chat" data-id="${id}">导出与 ${esc(c.name)} 的聊天记录</button>`;
   },
 
