@@ -355,8 +355,8 @@ test("chat back button returns to the latest parent page and memory returns to d
   assert.doesNotMatch(appSource, /history\.back/);
   assert.match(appSource, /location\.hash = this\.chatReturnHash \|\| "#\/"/);
   assert.doesNotMatch(indexHtml, /\?v=8\b/);
-  assert.match(indexHtml, /styles\.css\?v=12/);
-  assert.match(indexHtml, /app\.js\?v=12/);
+  assert.match(indexHtml, /styles\.css\?v=13/);
+  assert.match(indexHtml, /app\.js\?v=13/);
 
   vm.runInContext(appSource.replace(/\nApp\.start\(\);\s*$/, "\n"), context, { filename: "app.js" });
   vm.runInContext("Store.state.ageOk = true;", context);

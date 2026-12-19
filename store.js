@@ -64,6 +64,7 @@ const Store = {
       this.state = this.defaults();
     }
     this.state.session = { start: Date.now(), reminded: false };
+    this.cleanupLegacyChapterMarkers();
     this.save();
     this.track("visit");
   },
@@ -199,12 +200,37 @@ const Store = {
     this.progress(ch.id);
     this.save();
   },
+  cleanupLegacyChapterMarkers() {
+    if (!this.state.chats || typeof this.state.chats !== "object") return;
+    const legacyPattern = /^—— 进入第 \d+ 章《.+》——$/;
+    for (const charId of Object.keys(this.state.chats)) {
+      const msgs = this.state.chats[charId];
+      if (!Array.isArray(msgs)) continue;
+      const seen = new Set();
+      this.state.chats[charId] = msgs.filter(m => {
+        if (m && m.role === "system" && typeof m.text === "string" && legacyPattern.test(m.text)) {
+          if (seen.has(m.text)) return false;
+          seen.add(m.text);
+        }
+        return true;
+      });
+    }
+  },
+
   startChapterScene(ch) {
     if (!ch || !ch.charId) return false;
     const msgs = this.chat(ch.charId);
+    const legacyMarker = "—— 进入第 " + ch.no + " 章《" + ch.title + "》——";
+    let removedLegacy = false;
+    for (let i = msgs.length - 1; i >= 0; i -= 1) {
+      if (msgs[i] && msgs[i].role === "system" && msgs[i].text === legacyMarker) {
+        msgs.splice(i, 1);
+        removedLegacy = true;
+      }
+    }
     const hasStage = msgs.some(m => m.role === "stage" && m.chapterId === ch.id);
     const hasOpening = msgs.some(m => m.chapterId === ch.id && m.opening === true);
-    let added = false;
+    let added = removedLegacy;
     const now = Date.now();
     if (!hasStage) {
       msgs.push({

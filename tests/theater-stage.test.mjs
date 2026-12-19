@@ -117,6 +117,8 @@ test("server prompt injects scene/storyRecap/hook/goal for the current chapter w
     assert.match(system, /轻承接 → 拉回场景 → 留剧情钩子/);
     assert.match(system, /中文圆括号（……）包裹/);
     assert.match(system, /原来是这样……然后呢？/);
+    assert.match(system, /外卖、几点/);
+    assert.match(system, /严禁把话题停留在纯日常陪聊上/);
     assert.match(system, /严禁/);
     // P0 prompt boundaries remain in place.
     assert.match(system, /【规则（最高优先级）】/);
@@ -186,4 +188,46 @@ test("chapter entry shows an idempotent stage card and openingLine without spend
   assert.match(result.actionHtml, /<span class="stage-action">（轻轻放下杯子）<\/span>/);
   assert.ok(result.openingTail.length > 0);
   assert.equal(result.html.split(result.openingTail).length - 1, 1, "openingLine should render exactly once");
+});
+
+
+test("legacy duplicate chapter separators are deduped on load and replaced by a single stage card on re-entry", async () => {
+  const context = await createPrototype();
+  const result = vm.runInContext(`
+    (() => {
+      const state = Store.defaults();
+      const marker = "—— 进入第 3 章《打烊之后》——";
+      state.ageOk = true;
+      state.currentChapter.lin = "lin-3";
+      state.chats.lin = [
+        { role: "system", text: marker, ts: 1 },
+        { role: "char", text: "旧消息", ts: 2 },
+        { role: "system", text: marker, ts: 3 },
+        { role: "system", text: marker, ts: 4 }
+      ];
+      localStorage.setItem("xinjian_mvp_v1", JSON.stringify(state));
+      Store.load();
+      const afterLoad = Store.chat("lin").filter(m => m.text === marker).length;
+      const ch = Store.chapter("lin-3");
+      Store.startChapter(ch);
+      Store.startChapterScene(ch);
+      Store.startChapterScene(ch);
+      const msgs = Store.chat("lin");
+      return {
+        afterLoad,
+        legacyLeft: msgs.filter(m => m.text === marker).length,
+        stageCount: msgs.filter(m => m.role === "stage" && m.chapterId === "lin-3").length,
+        openingCount: msgs.filter(m => m.opening === true && m.chapterId === "lin-3").length,
+        html: Views.chat(["lin"]),
+        marker
+      };
+    })()
+  `, context);
+
+  assert.equal(result.afterLoad, 1, "duplicate legacy separators should be deduped on load");
+  assert.equal(result.legacyLeft, 0, "legacy separator should be replaced by the stage card on entry");
+  assert.equal(result.stageCount, 1);
+  assert.equal(result.openingCount, 1);
+  assert.equal(result.html.split(result.marker).length - 1, 0, "old separator line should not render again");
+  assert.equal((result.html.match(/stage-card/g) || []).length, 1);
 });
