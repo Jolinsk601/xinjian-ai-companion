@@ -321,6 +321,32 @@ const App = {
       </form>`);
   },
 
+  async syncMembership() {
+    try {
+      const response = await fetch("/api/membership/status", {
+        cache: "no-store",
+        headers: { "x-client-id": Store.state.clientId }
+      });
+      if (!response.ok) return;
+      const body = await response.json();
+      if (body && typeof body.member === "boolean") Store.applyServerMembership(body);
+    } catch (error) { /* 离线时保持本地显示 */ }
+  },
+
+  openMemberCodeModal() {
+    this.modal(`
+      <h3>内测会员兑换码</h3>
+      <p class="soft">会员资格由服务端统一判定。输入内测邀请方发放的会员兑换码后可提升每日对话额度与记忆容量。</p>
+      <form data-act="redeem-member-code">
+        <label>会员兑换码</label>
+        <input class="field" name="code" maxlength="80" required autocomplete="off" placeholder="请输入会员兑换码">
+        <div class="row" style="margin-top:16px">
+          <button class="btn ghost" type="button" data-act="close">取消</button>
+          <button class="btn" type="submit">兑换会员</button>
+        </div>
+      </form>`);
+  },
+
   async syncChapterCompletions() {
     try {
       const response = await fetch("/api/chapter/completions", {
@@ -450,6 +476,7 @@ const App = {
           break;
         }
         case "recharge": { const p = SEED.pricing.packs[+el.dataset.i]; Store.recharge(p); this.toast("充值成功 +" + p.coins); this.route(); break; }
+        case "open-member-code": this.openMemberCodeModal(); break;
         case "subscribe": Store.subscribe(); this.toast("会员已开通"); this.route(); break;
         case "unsub": Store.cancelSubscription(); this.toast("已取消自动续费"); this.route(); break;
         case "edit-mem": this.openEditMemoryModal(el.dataset.char, id); break;
@@ -510,6 +537,22 @@ const App = {
         }).then(ok => {
           if (ok) { this.closeModal(); this.toast("记忆已更新"); this.route(); }
         });
+      }
+      if (act === "redeem-member-code") {
+        const code = String(d.code || "").trim();
+        if (!code) return;
+        fetch("/api/membership/redeem", {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-client-id": Store.state.clientId },
+          body: JSON.stringify({ code })
+        }).then(async response => {
+          const body = await response.json().catch(() => ({}));
+          if (!response.ok) throw new Error(body.message || "会员兑换失败");
+          Store.applyServerMembership(body);
+          this.closeModal();
+          this.toast("会员资格已生效");
+          this.route();
+        }).catch(error => this.toast(error.message || "会员兑换失败"));
       }
       if (act === "admin-login") {
         const code = String(d.adminCode || "").trim();
@@ -597,7 +640,8 @@ const App = {
       RuntimeConfig.load(),
       this.syncAllCustomChapters(),
       this.syncChapterCompletions(),
-      this.syncAllMemories()
+      this.syncAllMemories(),
+      this.syncMembership()
     ]);
     this.route();
   }

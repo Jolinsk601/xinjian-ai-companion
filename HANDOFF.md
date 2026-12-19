@@ -1,9 +1,9 @@
 # 心笺 AI 情感陪伴项目交接文档
 
-> 更新日期：2026-12-04
+> 更新日期：2026-12-19
 > 当前版本：`0.1.0`
-> 当前提交：`18cda20 feat: enforce valid chapter progression`
-> GitHub：<https://github.com/Jolinsk601/xinjian-ai-companion>（私有仓库）
+> 当前分支：`main`（P0 安全补丁本地提交）
+> GitHub：<https://github.com/Jolinsk601/xinjian-ai-companion>
 > 本地目录：`/Users/xueer/Documents/ChatGPT/心笺`
 > 目标阶段：10–20 名成年用户、7 天封闭内测 MVP
 
@@ -24,10 +24,15 @@
 - 服务端 JSONL/JSON 原子持久化（`events.jsonl`、`usage.json`、`custom-chapters.json`）、`.bak` 损坏恢复与严格脱敏；
 - 客户端全链路事件上报（`POST /api/events`）与独立管理员口令保护的 14 项全局漏斗看板（`GET /api/dashboard`）；
 - 服务端记忆 CRUD、软删除、5 类分类、5/25 容量限制与 `/api/chat` 权威召回剔除；
+- 服务端统一组装角色人设、安全规则与只读记忆数据块，拒绝客户端传入 `system` 消息；
+- 会员资格由服务端白名单 / 一次性兑换码判定，`/api/chat` 忽略请求体中的 `isMember`；
+- HMAC 签名 `HttpOnly` 会话 Cookie 兜底绑定 `clientId`，`/api/events`、`/api/memory` 写操作与 `/api/chapter/complete` 增加写接口限流；
+- 非回环地址且未设置 `TEST_ACCESS_CODE` 时拒绝启动；上游模型失败自动退还用户与全局配额；
+- 扩展危机识别词与正则并检查最近全部 `user` 消息；记忆注入使用只读分隔符与数据声明；
 - `TEST_ACCESS_CODE` 封闭内测邀请口令门禁（HMAC `HttpOnly` Cookie + 防爆破限流）、模型输出安全拦截与断网/超时/错 Key 归一化；
 - SHA-256 校验一键备份/恢复脚本（`npm run backup` / `npm run restore`）、真实模型安全冒烟脚本（`npm run smoke:provider`）与内测部署手册 [`DEPLOY_BETA.md`](DEPLOY_BETA.md)；
 - 移动端 `100dvh`、底部安全区与 `16px` 防自动缩放适配，以及 7 章沉浸剧情扩写与聊天体验打磨；
-- 32 项自动化测试。
+- 39 项自动化测试（含 P0 安全回归）。
 
 当前工程开发（阶段 0–4）已全部就绪，开测前仅需由项目负责人在本机使用自有真实 Key 跑一次 `npm run smoke:provider`（DeepSeek / OpenAI / SiliconFlow）并在物理手机上扫一眼最终内测链接即可启动首批 3 人种子测试。
 
@@ -91,7 +96,7 @@ npm run check
 
 当前证据：
 
-- 32 项 Node 自动化测试通过；
+- 39 项 Node 自动化测试通过；
 - 所有 JavaScript 文件通过 `node --check`；
 - 浏览器已验证 5 秒阅读计时；
 - 未达标时下一章被阻止；
@@ -111,7 +116,7 @@ npm run check
 ├── config.js                 # 浏览器端安全默认配置和 /api/config 加载
 ├── valid.js                  # 有效对话和客户端目标即时判断
 ├── store.js                  # localStorage 状态、进度、钱包、记忆、事件
-├── ai.js                     # sessionStorage Key、演示回复、同源 AI 请求
+├── ai.js                     # 演示回复、同源 AI 请求（不再发送 system / apiKey / isMember）
 ├── views.js                  # 全部视图 HTML
 ├── app.js                    # 路由、事件、计时、聊天和章节验证
 ├── server/
@@ -130,7 +135,12 @@ npm run check
 │       ├── events.js             # 双重脱敏事件记录、客户端事件白名单与原始事件零误差复算
 │       ├── usage.js              # 每日用户/全局配额、章节达标与自定义章节目标持久化
 │       ├── dashboard.js          # 管理员常量时间鉴权与 14 项核心指标/有效解锁分成聚合
-│       ├── memory.js             # 按 clientId+charId 隔离的记忆 CRUD、软删除与召回过滤
+│       ├── memory.js             # 按 clientId+charId 隔离的记忆 CRUD、软删除与只读记忆注入
+│       ├── prompt.js             # 服务端组装角色人设、安全规则、章节与记忆块
+│       ├── membership.js         # 服务端会员白名单、一次性兑换码与 membership.json 持久化
+│       ├── session.js            # HMAC 签名 clientId 会话 Cookie
+│       ├── rate-limit.js         # 写接口按 clientId + socket IP 限流
+│       ├── safety.js             # 服务端危机词与正则识别
 │       └── access-gate.js        # 封闭内测邀请口令门禁、HMAC Cookie 与防爆破限流
 ├── DEPLOY_BETA.md                # 封闭内测部署、备份恢复与种子用户邀请手册
 └── tests/
@@ -161,18 +171,16 @@ data.js → config.js → valid.js → store.js → ai.js → views.js → app.j
 - 120 分钟连续使用提醒；
 - 危机关键词短路和求助信息。
 
-### 4.2 BYOK 与演示模式
+### 4.2 平台托管 AI 与演示模式
 
-- 未配置 Key 时，每个角色提供 5 轮本地预设回复；
-- 首次进入聊天显示演示模式弹窗；
-- 第 5 轮后禁用输入并引导添加 Key；
-- DeepSeek、OpenAI（官方兼容接口）和 SiliconFlow（硅基流动）预设白名单供应商，前端启动时从 `/api/providers` 同步；
-- 支持推荐模型和自定义模型名；
-- Key 只存 `sessionStorage`；
-- 浏览器不再直连模型供应商；
-- 服务端不记录 Key；
-- 真实模型失败时明确失败，不静默伪装成演示回复；
-- 每个 `clientId` 每个上海自然日最多 40 次真实请求（已落盘持久化于 `server/data/usage.json`，重启后自动恢复）。
+- 已移除 BYOK：前端不提供 API Key 输入，旧版 localStorage 中的 `apiKey` / `baseUrl` / `model` 会在加载时删除；
+- 模型供应商（DeepSeek / OpenAI 官方兼容接口 / SiliconFlow）与模型名由服务端环境变量统一选择，前端不再从 `/api/providers` 同步；
+- 服务端不记录、不回显 API Key；`/api/chat` 拒收请求体中的密钥字段；
+- 角色人设与章节由服务端从 `data.js` 读取并按 `charId` / `chapterId` 组装；自定义角色/章节只通过结构化字段传入，安全规则与只读记忆始终由服务端追加；
+- `/api/chat` 拒绝客户端传来的 `role: "system"` 消息（`client_system_not_allowed`）；
+- 未配置 Key 时，每个角色提供本地预设回复，前端明确标注演示回复；
+- 真实模型失败时明确失败，不静默伪装成演示回复，并自动退还已预扣的用户与全局配额；
+- 额度遵循服务端冻结参数：普通用户默认 10 条/天、会员 80 条/天、全局 2000 条/天；会员身份由服务端白名单 `MEMBER_CLIENT_IDS` 或一次性兑换码 `MEMBER_REDEMPTION_CODES` 判定，请求体中的 `isMember` 不再被信任。
 
 ### 4.3 有效章节闭环
 
@@ -196,19 +204,7 @@ data.js → config.js → valid.js → store.js → ai.js → views.js → app.j
 
 ### `GET /api/config`
 
-返回可公开内测参数，不返回 Key、访问口令或供应商地址。
-
-返回供应商 ID、名称和推荐模型，不返回服务端 endpoint。
-
-```json
-{
-  "provider": "deepseek",
-  "model": "deepseek-chat",
-  "apiKey": "用户会话级 Key"
-}
-```
-
-成功后返回归一化供应商、模型、文本和 usage。Key 不出现在响应。
+返回可公开内测参数（最低阅读/有效轮数、每日额度、记忆容量等），不返回 Key、访问口令、供应商地址或管理员口令。
 
 ### `POST /api/chat`
 
@@ -219,18 +215,24 @@ X-Client-Id: client_xxx
 Content-Type: application/json
 ```
 
-请求体：
+请求体（可附带 `chapterId`；自定义角色/章节通过 `character` / `chapter` 结构化字段传入）：
 
 ```json
 {
-  "provider": "deepseek",
-  "model": "deepseek-chat",
-  "apiKey": "用户会话级 Key",
-  "messages": [{"role":"system","content":"..."}]
+  "charId": "lin",
+  "chapterId": "lin-1",
+  "messages": [
+    {"role":"user","content":"你好"},
+    {"role":"assistant","content":"欢迎回来。"}
+  ]
 }
 ```
 
-服务端负责供应商白名单、模型名校验、输入长度、30 秒超时、危机短路和每日请求限制。
+服务端负责：拒绝 `system` 消息与客户端密钥；从 `data.js` 或结构化字段组装人设；追加不可覆盖的安全规则；以只读分隔块注入记忆；供应商白名单 / 模型名校验；输入长度；30 秒超时；检查全部 `user` 消息的危机拦截；服务端会员身份与每日 / 全局额度；上游失败时退还预扣配额。
+
+### `GET /api/membership/status` 与 `POST /api/membership/redeem`
+
+需要 `X-Client-Id`（或签名会话 Cookie）。状态接口返回 `{ok, member, until, source}`；兑换接口接收 `{"code":"..."}`，仅服务端配置的 `MEMBER_REDEMPTION_CODES` 有效，同一兑换码只能被一个 client 使用。
 
 ### `POST /api/chapter/complete`
 
@@ -272,7 +274,7 @@ Content-Type: application/json
 
 ### `GET / POST / PATCH / DELETE /api/memory`
 
-需要请求头 `X-Client-Id`，按 `clientId + charId` 隔离持久化长期记忆（`server/data/memories.json`，配 `.bak` 备份；普通 5 条 / 模拟会员 25 条），支持 5 类分类与软删除时间戳审计；`/api/chat` 转发前权威过滤已软删除条目。
+需要 `X-Client-Id` 或签名会话 Cookie，按服务端解析出的 `clientId + charId` 隔离持久化长期记忆（`server/data/memories.json`，配 `.bak` 备份；普通 5 条 / 服务端会员 25 条），支持 5 类分类与软删除时间戳审计；写入按 clientId + socket IP 限流。`/api/chat` 转发前权威过滤已软删除条目，并以只读数据块包裹记忆内容。
 
 ### `GET /api/auth/status`、`POST /api/auth/verify`、`POST /api/auth/logout`
 
@@ -295,15 +297,9 @@ Content-Type: application/json
 
 ### 浏览器会话状态
 
-`sessionStorage` key：`xinjian_ai_connection_v1`
+`sessionStorage` key：`xinjian_ai_connection_v1`（旧版遗留）
 
-仅包含：
-
-- provider；
-- model；
-- 用户 API Key。
-
-关闭标签页后 Key 应清除。旧版 localStorage 中的 `apiKey`、`baseUrl` 和 `model` 会在加载时删除。
+浏览器不再保存 provider / model / 用户 API Key；旧版 localStorage 中的 `apiKey`、`baseUrl` 和 `model` 会在加载时删除。服务端通过 `xinjian_session` 签名 `HttpOnly` Cookie 兜底绑定 `clientId`，避免清空本地数据后直接重置额度身份。
 
 ### 当前服务器状态
 
@@ -312,14 +308,16 @@ Content-Type: application/json
 - `events.jsonl`：单行 JSON 事件流（含请求耗时、Token、状态码、章节校验结果，严格剔除 API Key、聊天原文、危机原文、`userTurns` 和记忆正文；支持行数与体积自动裁剪）；
 - `usage.json`：按上海自然日持久化的 平台 AI 请求计数与各 `clientId` 的章节完成快照（写前备份 `.bak`，损坏时自动隔离 `.corrupt.*` 并回退恢复）；
 - `custom-chapters.json`：按 `clientId + chapterId` 绑定的创作者自定义章节目标关键词；
-- `memories.json`：按 `clientId + charId` 隔离的用户长期记忆与软删除审计状态（正文不进 `events.jsonl`）。
+- `memories.json`：按 `clientId + charId` 隔离的用户长期记忆与软删除审计状态（正文不进 `events.jsonl`）；
+- `membership.json`：服务端会员白名单兑换与一次性兑换码使用记录（不记录明文访问口令）。
 
 ## 7. 明确边界与开测前人工确认项
 
 1. **服务端判定在薄服务架构下的边界**：服务端重新计算规则，但 `readSeconds` 和 `userTurns` 仍由客户端上报。封闭内测模拟资产验证可接受，不可直接作为正式真钱结算依据。
 2. **真实供应商自有 Key 冒烟（待负责人在终端用自有 Key 执行 1 次）**：适配层及断网/超时/错 Key/不安全输出均已通过自动化测试；开测前请按 [`DEPLOY_BETA.md`](DEPLOY_BETA.md) 执行 `npm run smoke:provider` 验证 DeepSeek、OpenAI 与 SiliconFlow 真实连通。
 3. **移动端物理真机抽检**：已在真实 Chromium 内核下完成 `375×667`（微信小屏视口）、`390×844`（iOS Safari 视口）与 `412×915`（Android Chrome 视口）布局、无横向溢出与 `16px` 输入防缩放验证；正式发给 10–20 人前建议用手机实机扫开内测链接确认一次。
-4. **危机文案合规提示**：站内 `12356 / 120 / 110` 危机拦截属于安全兜底，不构成医疗或心理咨询服务。
+4. **危机文案合规提示**：站内 `12356 / 120 / 110` 危机拦截属于安全兜底，不构成医疗或心理咨询服务；服务端已扩充关键词与正则并检查全部 `user` 消息，但仍建议模型侧安全复核。
+5. **信任边界说明**：`clientId` 现已由签名 `HttpOnly` Cookie 兜底绑定，会员与配额以服务端判定为准；但当前仍是匿名会话，不等同于正式账号体系。非回环 `HOST` 启动时必须配置 `TEST_ACCESS_CODE`。
 
 ## 8. 推荐下一步执行顺序
 
@@ -389,7 +387,7 @@ server/data/usage.json
 - 测试口令阻止未授权访问；
 - DeepSeek、OpenAI 和 SiliconFlow 各通过真实调用；
 - iOS Safari、微信内浏览器、Android Chrome 各通过一次；
-- 29 项现有测试持续通过，并补充访问口令与备份恢复测试。
+- 39 项现有测试持续通过，并补充访问口令、安全边界与备份恢复测试。
 
 ## 10. Git 历史与恢复点
 
@@ -407,7 +405,7 @@ aaf1eea chore: import original prototype baseline
 
 1. 先运行 `git status`、`npm test` 和 `npm run check`；
 2. 不读取、打印、截图或提交真实 API Key；
-3. 不把 BYOK Key 写入 localStorage、文件、日志或事件；
+3. 不把 API Key 写入 localStorage、文件、日志或事件，也不把客户端 `system` 消息 / `isMember` 当作可信输入；
 4. 不同时启动正式架构重写；
 5. 不接入真钱、DNS、云购买或公开发布；
 6. 危机处理不是医疗服务，正式文案需专业复核；
@@ -417,4 +415,4 @@ aaf1eea chore: import original prototype baseline
 
 ## 12. 当前结论
 
-心笺已完成阶段 0–4 全部封闭内测工程建设（32 项自动化测试通过）：产品核心剧情与陪伴闭环、JSONL/JSON 原子持久化、跨用户 14 项漏斗看板、长期记忆软删除与召回过滤、以及封闭内测口令门禁和一键备份恢复均已就绪。完成自有真实 Key 的 `npm run smoke:provider` 冒烟后，即可按“先 3 名种子用户 → 再 10–20 人”启动 7 天封闭内测（注意：本版本仅限受邀封闭内测，不可用于真钱交易或公开发布）。
+心笺已完成阶段 0–4 全部封闭内测工程建设（39 项自动化测试通过），并完成 P0 信任边界与安全补丁：产品核心剧情与陪伴闭环、服务端统一提示词与只读记忆注入、服务端会员 / 配额判定、签名会话 Cookie、写接口限流、公网无口令拒绝启动、上游失败退额度、扩展危机识别、JSONL/JSON 原子持久化、跨用户 14 项漏斗看板、长期记忆软删除与召回过滤、以及封闭内测口令门禁和一键备份恢复均已就绪。完成自有真实 Key 的 `npm run smoke:provider` 冒烟后，即可按“先 3 名种子用户 → 再 10–20 人”启动 7 天封闭内测（注意：本版本仅限受邀封闭内测，不可用于真钱交易或公开发布）。

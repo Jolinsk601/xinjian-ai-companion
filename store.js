@@ -150,6 +150,15 @@ const Store = {
     this.track("unsubscribe");
   },
 
+  applyServerMembership(status) {
+    const member = Boolean(status && status.member);
+    const until = member
+      ? (Number(status.until) > Date.now() ? Number(status.until) : Date.now() + 30 * 24 * 3600 * 1000)
+      : 0;
+    this.state.sub = { active: member, until, autoRenew: false };
+    this.save();
+  },
+
   spend(coins) {
     if (this.state.coins < coins) return false;
     this.state.coins -= coins; this.save(); return true;

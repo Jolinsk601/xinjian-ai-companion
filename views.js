@@ -293,14 +293,14 @@ const Views = {
 
       <h2>${p.subscription.name}</h2>
       <div class="card">
-        <div class="row between"><b>¥${p.subscription.rmb} / 月（内测免费体验）</b>${Store.isMember() ? `<span class="done">已开通 · 至 ${fmtDate(st.sub.until)}</span>` : ""}</div>
+        <div class="row between"><b>¥${p.subscription.rmb} / 月（内测资格）</b>${Store.isMember() ? `<span class="done">已开通 · 至 ${fmtDate(st.sub.until)}</span>` : ""}</div>
         <ul class="soft" style="padding-left:20px;margin:8px 0">${p.subscription.perks.map(x => `<li>${esc(x)}</li>`).join("")}</ul>
         ${Store.isMember()
           ? st.sub.autoRenew !== false
             ? `<button class="btn ghost block" data-act="unsub">取消自动续费</button>`
             : `<div class="pill-note">已取消自动续费，当期权益保留至 ${fmtDate(st.sub.until)}</div>`
-          : `<button class="btn block" data-act="subscribe">立即体验会员权益</button>`}
-        <p class="muted" style="margin-top:8px">内测期间仅用于体验记忆扩容与对话额度，不会产生任何真实扣款。</p>
+          : `<button class="btn block" data-act="open-member-code">使用内测会员兑换码</button>`}
+        <p class="muted" style="margin-top:8px">会员资格由服务端白名单或内测兑换码发放，可在服务端控制对话额度与记忆扩容；不涉及真实扣款。</p>
       </div>`;
   },
 

@@ -27,11 +27,14 @@ npm start
 - 健康检查：<http://127.0.0.1:4173/api/health>
 - 内测配置：<http://127.0.0.1:4173/api/config>
 
-如需修改监听地址、端口，或启用内测口令与管理员看板口令（默认监听 `127.0.0.1:4173`）：
+如需修改监听地址、端口，或启用内测口令、管理员看板口令、内测会员白名单与兑换码（默认监听 `127.0.0.1:4173`）：
 
 ```bash
-HOST=0.0.0.0 PORT=4180 TEST_ACCESS_CODE=your_beta_code ADMIN_ACCESS_CODE=your_admin_secret npm start
+HOST=0.0.0.0 PORT=4180 TEST_ACCESS_CODE=your_beta_code ADMIN_ACCESS_CODE=your_admin_secret \
+MEMBER_CLIENT_IDS=client_xxx MEMBER_REDEMPTION_CODES=your_member_code npm start
 ```
+
+安全约束：当 `HOST` 不是 `127.0.0.1` / `localhost` 且未设置 `TEST_ACCESS_CODE` 时，服务会直接拒绝启动，避免把服务端 API Key 裸奔到公网。会员身份只由服务端白名单或一次性兑换码判定，请求体中的 `isMember` 不会被采信；`/api/chat` 也不再接受客户端传入的 `system` 消息与 API Key。`/api/events`、`/api/memory` 写操作与 `/api/chapter/complete` 均带基础限流，默认不采信客户端伪造的 `X-Forwarded-For`（仅可信代理部署时设置 `TRUST_PROXY=true`）。
 
 备份与恢复服务端运行数据（`server/data/`）：
 
@@ -58,7 +61,7 @@ npm run restore -- backups/<backup-dir>
 
 真实 AI 对话由服务端统一托管（支持 DeepSeek、OpenAI、SiliconFlow 内部切换），密钥与模型通过服务端环境变量配置（`AI_PROVIDER`、`AI_MODEL`、`AI_API_KEY` 等），前端不再提供用户自填 Key 入口，服务端也会拒收客户端携带的密钥。
 
-- **分层额度**：默认普通用户每日 10 条（`FREE_DAILY_REQUEST_LIMIT`）、会员每日 80 条（`MEMBER_DAILY_REQUEST_LIMIT`），并设服务端全局日上限（`GLOBAL_DAILY_REQUEST_LIMIT`，默认 2000 条）控成本。
+- **分层额度**：默认普通用户每日 10 条（`FREE_DAILY_REQUEST_LIMIT`）、会员每日 80 条（`MEMBER_DAILY_REQUEST_LIMIT`），并设服务端全局日上限（`GLOBAL_DAILY_REQUEST_LIMIT`，默认 2000 条）控成本。会员身份由服务端白名单 / 一次性兑换码判定，请求体中的 `isMember` 不再被信任；上游模型失败时自动退还已预扣的用户与全局额度。
 - **兜底演示回复**：当服务端未配置密钥或上游模型暂不可用时，自动回退为本地演示回复并明确标注。
 
 ## 测试

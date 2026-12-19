@@ -127,6 +127,18 @@ function createUsageStore(storage, options = {}) {
     };
   }
 
+  async function refundDailyQuota(clientId, day = shanghaiDay()) {
+    const dayBucket = usage.dailyRequests[day];
+    const used = dayBucket && Number(dayBucket[clientId]) || 0;
+    if (used <= 0) return { refunded: false, used: used, day };
+    if (used <= 1) delete dayBucket[clientId];
+    else dayBucket[clientId] = used - 1;
+    if (Object.keys(dayBucket).length === 0) delete usage.dailyRequests[day];
+    usage.updatedAt = Date.now();
+    await storage.writeJsonAtomic(USAGE_FILE, usage);
+    return { refunded: true, used: Math.max(0, used - 1), day };
+  }
+
   async function recordChapterCompletion(clientId, chapterId, evaluation, extra = {}) {
     if (!evaluation || !evaluation.eligible) return null;
     usage.chapterCompletions[clientId] = usage.chapterCompletions[clientId] || {};
@@ -184,6 +196,7 @@ function createUsageStore(storage, options = {}) {
     getDailyUsed,
     getGlobalDailyUsed,
     consumeDailyQuota,
+    refundDailyQuota,
     recordChapterCompletion,
     getChapterCompletions,
     getCustomChapter,

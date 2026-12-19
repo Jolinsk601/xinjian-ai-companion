@@ -91,6 +91,8 @@ test("AI.reply calls hosted /api/chat without apiKey and falls back to labeled d
 
   assert.equal("apiKey" in sentBody, false);
   assert.equal("provider" in sentBody, false);
+  assert.equal("isMember" in sentBody, false);
+  assert.equal(sentBody.messages.some(message => message.role === "system"), false);
   assert.equal(result.r.fallback, true);
   assert.equal(result.r.source, "demo");
   assert.match(result.msgHtml, /演示回复（模型服务暂不可用兜底）/);

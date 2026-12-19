@@ -2,7 +2,7 @@ const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 
-const DATA_FILES = ["events.jsonl", "usage.json", "custom-chapters.json", "memories.json"];
+const DATA_FILES = ["events.jsonl", "usage.json", "custom-chapters.json", "memories.json", "membership.json"];
 
 function sha256(content) {
   return crypto.createHash("sha256").update(content).digest("hex");

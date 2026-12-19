@@ -102,7 +102,8 @@ test("closed-beta access gate blocks unauthorized pages/APIs, sets HMAC HttpOnly
     config: {
       testAccessCode: "beta_invite_2026",
       adminAccessCode: "adm_stage4_secret",
-      maxAuthFailuresPerMinute: 3
+      maxAuthFailuresPerMinute: 3,
+      trustProxy: true
     }
   });
 });

@@ -7,8 +7,13 @@ const { createStorage } = require("./src/storage");
 const { createEventStore } = require("./src/events");
 const { createUsageStore } = require("./src/usage");
 const { buildDashboard, verifyAdminAccess } = require("./src/dashboard");
-const { createMemoryStore, injectActiveMemoriesIntoMessages } = require("./src/memory");
+const { createMemoryStore } = require("./src/memory");
 const { createAccessGate } = require("./src/access-gate");
+const { createMembershipStore } = require("./src/membership");
+const { createSessionManager } = require("./src/session");
+const { createRateLimiter } = require("./src/rate-limit");
+const { detectCrisis } = require("./src/safety");
+const { buildSystemPrompt, loadSeedData } = require("./src/prompt");
 
 const projectRoot = path.resolve(__dirname, "..");
 const configPath = path.join(__dirname, "config.json");
@@ -31,6 +36,16 @@ function readJson(file) {
   return JSON.parse(fs.readFileSync(file, "utf8"));
 }
 
+function splitEnvList(value) {
+  return String(value || "").split(",").map(item => item.trim()).filter(Boolean);
+}
+
+function parseBooleanEnv(value) {
+  const raw = String(value || "").trim().toLowerCase();
+  if (!raw) return undefined;
+  return raw === "1" || raw === "true" || raw === "yes" || raw === "on";
+}
+
 function loadConfig(overrides = {}) {
   const fileConfig = readJson(configPath);
   const envHost = String(process.env.HOST || "").trim();
@@ -43,11 +58,20 @@ function loadConfig(overrides = {}) {
   const envFreeLimit = Number(process.env.FREE_DAILY_REQUEST_LIMIT);
   const envMemberLimit = Number(process.env.MEMBER_DAILY_REQUEST_LIMIT);
   const envGlobalLimit = Number(process.env.GLOBAL_DAILY_REQUEST_LIMIT);
+  const envSessionSecret = String(process.env.SESSION_SECRET || "").trim();
+  const envMemberClientIds = splitEnvList(process.env.MEMBER_CLIENT_IDS);
+  const envMemberRedemptionCodes = splitEnvList(process.env.MEMBER_REDEMPTION_CODES);
+  const envTrustProxy = parseBooleanEnv(process.env.TRUST_PROXY);
   return {
     host: "127.0.0.1",
     adminAccessCode: "",
     testAccessCode: "",
     aiApiKey: "",
+    sessionSecret: "",
+    memberClientIds: [],
+    memberRedemptionCodes: [],
+    memberDurationDays: 30,
+    trustProxy: false,
     ...fileConfig,
     ...(envHost ? { host: envHost } : {}),
     ...(Number.isInteger(envPort) && envPort > 0 ? { port: envPort } : {}),
@@ -59,8 +83,26 @@ function loadConfig(overrides = {}) {
     ...(Number.isInteger(envFreeLimit) && envFreeLimit > 0 ? { freeDailyRequestLimit: envFreeLimit } : {}),
     ...(Number.isInteger(envMemberLimit) && envMemberLimit > 0 ? { memberDailyRequestLimit: envMemberLimit } : {}),
     ...(Number.isInteger(envGlobalLimit) && envGlobalLimit > 0 ? { globalDailyRequestLimit: envGlobalLimit } : {}),
+    ...(envSessionSecret ? { sessionSecret: envSessionSecret } : {}),
+    ...(envMemberClientIds.length ? { memberClientIds: envMemberClientIds } : {}),
+    ...(envMemberRedemptionCodes.length ? { memberRedemptionCodes: envMemberRedemptionCodes } : {}),
+    ...(envTrustProxy !== undefined ? { trustProxy: envTrustProxy } : {}),
     ...overrides
   };
+}
+
+function isLoopbackHost(host) {
+  const value = String(host || "").trim().toLowerCase();
+  return value === "127.0.0.1" || value === "localhost" || value === "::1" || value === "[::1]";
+}
+
+function assertSafeExposure(config) {
+  if (isLoopbackHost(config.host)) return;
+  if (String(config.testAccessCode || "").trim()) return;
+  throw Object.assign(
+    new Error(`拒绝在公网地址 ${config.host} 上无口令启动：请设置 TEST_ACCESS_CODE（或改回 HOST=127.0.0.1）`),
+    { code: "test_access_code_required" }
+  );
 }
 
 function sendJson(response, status, payload, extraHeaders = {}) {
@@ -151,7 +193,13 @@ function validateMessages(messages) {
   return messages.map(message => {
     const role = message && message.role;
     const content = String(message && message.content || "").trim();
-    if (!["system", "user", "assistant"].includes(role) || !content || content.length > 2400) {
+    if (role === "system") {
+      throw Object.assign(new Error("客户端不能传入 system 消息，角色设定与安全规则由服务端统一组装"), {
+        status: 400,
+        code: "client_system_not_allowed"
+      });
+    }
+    if (!["user", "assistant"].includes(role) || !content || content.length > 2400) {
       throw Object.assign(new Error("对话内容格式无效"), { status: 400, code: "invalid_message" });
     }
     return { role, content };
@@ -202,6 +250,7 @@ function serveStatic(request, response, url) {
 
 function createAppServer(options = {}) {
   const config = loadConfig(options.config);
+  assertSafeExposure(config);
   const version = readJson(packagePath).version;
   const fetchImpl = options.fetchImpl || fetch;
   const storage = createStorage({
@@ -218,6 +267,43 @@ function createAppServer(options = {}) {
     memberMemorySlots: config.memberMemorySlots
   });
   const accessGate = createAccessGate(config);
+  const membershipStore = createMembershipStore(storage, {
+    whitelist: config.memberClientIds,
+    redemptionCodes: config.memberRedemptionCodes,
+    memberDurationDays: config.memberDurationDays
+  });
+  const sessionManager = createSessionManager(config, process.env);
+  const rateLimiter = createRateLimiter();
+  const seedData = loadSeedData();
+  const rateLimits = Object.assign({
+    eventsPerMinute: 60,
+    memoryWritesPerMinute: 60,
+    chapterCompletePerMinute: 30,
+    membershipRedeemPerMinute: 10
+  }, config.rateLimits || {});
+
+  function requireClientId(request, response) {
+    const header = String(request.headers["x-client-id"] || "").trim();
+    const headerValid = /^[A-Za-z0-9_-]{8,80}$/.test(header);
+    const resolved = sessionManager.resolve(request, response, headerValid ? header : "");
+    const clientId = String(resolved.clientId || "").trim();
+    if (!/^[A-Za-z0-9_-]{8,80}$/.test(clientId)) {
+      throw Object.assign(new Error("客户端标识无效"), { status: 400, code: "invalid_client_id" });
+    }
+    return clientId;
+  }
+
+  function enforceRateLimit(kind, clientId, request, limit) {
+    const ip = (request.socket && request.socket.remoteAddress) || "unknown";
+    const verdict = rateLimiter.hit(`${kind}:${clientId}:${ip}`, limit);
+    if (!verdict.allowed) {
+      throw Object.assign(new Error("操作过于频繁，请稍后再试"), {
+        status: 429,
+        code: "rate_limited",
+        retryAfterMs: verdict.retryAfterMs
+      });
+    }
+  }
 
   const server = http.createServer(async (request, response) => {
     const url = new URL(request.url, "http://localhost");
@@ -289,9 +375,30 @@ function createAppServer(options = {}) {
         return sendJson(response, 200, publicConfig(config));
       }
 
+      if (url.pathname === "/api/membership/status") {
+        if (request.method !== "GET") return sendJson(response, 405, { error: "method_not_allowed" });
+        const clientId = requireClientId(request, response);
+        return sendJson(response, 200, { ok: true, ...membershipStore.status(clientId) });
+      }
+
+      if (url.pathname === "/api/membership/redeem") {
+        if (request.method !== "POST") return sendJson(response, 405, { error: "method_not_allowed" });
+        const clientId = requireClientId(request, response);
+        enforceRateLimit("membership", clientId, request, rateLimits.membershipRedeemPerMinute);
+        const body = await readBody(request);
+        const status = await membershipStore.redeem(clientId, body && body.code);
+        await eventStore.record({
+          type: "member_redeem",
+          clientId,
+          meta: { action: "membership", source: status.source || "redeem" }
+        });
+        return sendJson(response, 200, { ok: true, ...status });
+      }
+
       if (url.pathname === "/api/events") {
         if (request.method !== "POST") return sendJson(response, 405, { error: "method_not_allowed" });
-        const clientId = requireClientId(request);
+        const clientId = requireClientId(request, response);
+        enforceRateLimit("events", clientId, request, rateLimits.eventsPerMinute);
         const body = await readBody(request);
         const items = body && Array.isArray(body.events) ? body.events : [body];
         const saved = await eventStore.recordClientEvents(clientId, items);
@@ -299,7 +406,7 @@ function createAppServer(options = {}) {
       }
 
       if (url.pathname === "/api/memory") {
-        const clientId = requireClientId(request);
+        const clientId = requireClientId(request, response);
         if (request.method === "GET") {
           const charId = url.searchParams.get("charId");
           if (charId !== null && charId.trim() !== "") {
@@ -309,7 +416,10 @@ function createAppServer(options = {}) {
           return sendJson(response, 200, { byChar: memoryStore.listAllByClient(clientId) });
         }
         if (request.method === "POST") {
+          enforceRateLimit("memory", clientId, request, rateLimits.memoryWritesPerMinute);
           const body = await readBody(request);
+          const member = membershipStore.isMember(clientId);
+          if (body && typeof body === "object") body.isMember = member;
           const result = await memoryStore.addMemory(clientId, body);
           if (result.created) {
             await eventStore.record({
@@ -319,7 +429,7 @@ function createAppServer(options = {}) {
                 charId: result.memory.charId,
                 category: result.memory.category,
                 source: result.memory.source,
-                member: Boolean(body && body.isMember)
+                member
               }
             });
           }
@@ -330,9 +440,10 @@ function createAppServer(options = {}) {
 
       const memoryMatch = url.pathname.match(/^\/api\/memory\/([A-Za-z0-9_-]{2,80})$/);
       if (memoryMatch) {
-        const clientId = requireClientId(request);
+        const clientId = requireClientId(request, response);
         const memoryId = memoryMatch[1];
         if (request.method === "PATCH") {
+          enforceRateLimit("memory", clientId, request, rateLimits.memoryWritesPerMinute);
           const body = await readBody(request);
           const memory = await memoryStore.updateMemory(clientId, memoryId, body);
           await eventStore.record({
@@ -346,6 +457,7 @@ function createAppServer(options = {}) {
           return sendJson(response, 200, { ok: true, memory });
         }
         if (request.method === "DELETE") {
+          enforceRateLimit("memory", clientId, request, rateLimits.memoryWritesPerMinute);
           const memory = await memoryStore.softDeleteMemory(clientId, memoryId);
           await eventStore.record({
             type: "memory_delete",
@@ -365,7 +477,7 @@ function createAppServer(options = {}) {
       }
 
       if (url.pathname === "/api/custom-chapters") {
-        const clientId = requireClientId(request);
+        const clientId = requireClientId(request, response);
         if (request.method === "GET") {
           return sendJson(response, 200, { chapters: usageStore.listCustomChapters(clientId) });
         }
@@ -390,13 +502,14 @@ function createAppServer(options = {}) {
 
       if (url.pathname === "/api/chapter/completions") {
         if (request.method !== "GET") return sendJson(response, 405, { error: "method_not_allowed" });
-        const clientId = requireClientId(request);
+        const clientId = requireClientId(request, response);
         return sendJson(response, 200, { completions: usageStore.getChapterCompletions(clientId) });
       }
 
       if (url.pathname === "/api/chapter/complete") {
         if (request.method !== "POST") return sendJson(response, 405, { error: "method_not_allowed" });
-        const clientId = requireClientId(request);
+        const clientId = requireClientId(request, response);
+        enforceRateLimit("chapter", clientId, request, rateLimits.chapterCompletePerMinute);
         const body = await readBody(request);
         const chapterId = String(body && body.chapterId || "").trim();
         const customChapter = usageStore.getCustomChapter(clientId, chapterId);
@@ -427,16 +540,16 @@ function createAppServer(options = {}) {
 
       if (url.pathname === "/api/chat") {
         if (request.method !== "POST") return sendJson(response, 405, { error: "method_not_allowed" });
-        const body = await readBody(request);
+        const body = await readBody(request, config.maxChatBodyBytes || 60000);
         rejectClientProvidedCredentials(body);
-        const clientId = requireClientId(request);
+        const clientId = requireClientId(request, response);
         const messages = validateMessages(body.messages);
         const charId = String(body && body.charId || "").trim().slice(0, 80);
-        const isMember = Boolean(body && body.isMember);
+        const chapterId = String(body && body.chapterId || "").trim().slice(0, 80);
+        const isMember = membershipStore.isMember(clientId);
 
-        const lastUser = [...messages].reverse().find(message => message.role === "user");
-        const crisisWords = ["自杀", "不想活", "想死", "轻生", "自残", "结束生命", "活着没意思"];
-        if (lastUser && crisisWords.some(word => lastUser.content.includes(word))) {
+        const userMessages = messages.filter(message => message.role === "user");
+        if (userMessages.some(message => detectCrisis(message.content))) {
           await eventStore.record({
             type: "crisis_blocked",
             clientId,
@@ -478,9 +591,18 @@ function createAppServer(options = {}) {
         }
 
         const startedAt = Date.now();
-        const effectiveMessages = (charId && memoryStore.hasAnyRecord(clientId, charId))
-          ? injectActiveMemoriesIntoMessages(messages, memoryStore.listActive(clientId, charId))
-          : messages;
+        const activeMemories = /^[A-Za-z0-9_-]{1,80}$/.test(charId)
+          ? memoryStore.listActive(clientId, charId)
+          : [];
+        const systemPrompt = buildSystemPrompt({
+          charId,
+          character: body.character,
+          chapterId,
+          chapter: body.chapter,
+          memories: activeMemories,
+          seedData
+        });
+        const effectiveMessages = [{ role: "system", content: systemPrompt }, ...messages];
 
         try {
           const result = await callProvider({
@@ -519,6 +641,11 @@ function createAppServer(options = {}) {
             }
           });
         } catch (providerError) {
+          try {
+            await usageStore.refundDailyQuota(clientId, quota.day);
+          } catch (refundError) {
+            /* 退款失败不覆盖上游错误，下一次额度判断会继续受持久化状态约束 */
+          }
           await eventStore.record({
             type: "chat_request",
             clientId,
@@ -552,16 +679,37 @@ function createAppServer(options = {}) {
     }
   });
 
-  server.locals = { storage, eventStore, usageStore, memoryStore, accessGate };
+  server.locals = {
+    storage,
+    eventStore,
+    usageStore,
+    memoryStore,
+    accessGate,
+    membershipStore,
+    sessionManager,
+    rateLimiter
+  };
   return server;
 }
 
 if (require.main === module) {
-  const config = loadConfig();
-  const server = createAppServer({ config });
-  server.listen(config.port, config.host, () => {
-    console.log(`心笺内测服务已启动：http://${config.host}:${config.port}`);
-  });
+  try {
+    const config = loadConfig();
+    const server = createAppServer({ config });
+    server.listen(config.port, config.host, () => {
+      console.log(`心笺内测服务已启动：http://${config.host}:${config.port}`);
+    });
+  } catch (error) {
+    console.error(`启动失败：${error.message}`);
+    process.exit(1);
+  }
 }
 
-module.exports = { createAppServer, loadConfig, publicConfig, safeStaticPath, validateMessages };
+module.exports = {
+  assertSafeExposure,
+  createAppServer,
+  loadConfig,
+  publicConfig,
+  safeStaticPath,
+  validateMessages
+};

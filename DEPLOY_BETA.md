@@ -13,8 +13,12 @@
 ```bash
 HOST=127.0.0.1                  # 若由本机 Caddy/Nginx 反代保持 127.0.0.1；容器内可设为 0.0.0.0
 PORT=4173                       # 服务监听端口
-TEST_ACCESS_CODE=请设置高强度内测口令   # 启用后未授权访问将被门禁页拦截
+TEST_ACCESS_CODE=请设置高强度内测口令   # 非回环 HOST 必填，否则服务拒绝启动
 ADMIN_ACCESS_CODE=请设置独立管理员口令  # 保护 #/admin 与 GET /api/dashboard，勿与内测口令相同
+SESSION_SECRET=请设置随机长字符串       # 可选；用于签名 clientId 会话 Cookie
+MEMBER_CLIENT_IDS=                     # 可选：服务端会员 clientId 白名单，逗号分隔
+MEMBER_REDEMPTION_CODES=               # 可选：一次性会员兑换码，逗号分隔
+TRUST_PROXY=true                       # 仅部署在可信反向代理之后时开启，否则不采信 X-Forwarded-For
 ```
 
 启动命令（要求 Node.js ≥ 20）：
@@ -39,7 +43,7 @@ beta.your-domain.example {
 }
 ```
 
-*(服务端在识别到 `X-Forwarded-Proto: https` 时会自动为内测门禁 `HttpOnly` Cookie 附加 `Secure` 属性。)*
+*(仅当 `TRUST_PROXY=true` 时，服务端才会采信反代传入的 `X-Forwarded-Proto` 与 `X-Forwarded-For`，并为内测门禁 / 会话 `HttpOnly` Cookie 附加 `Secure` 属性；直接对公网暴露时请保持 `TRUST_PROXY=false`。)*
 
 ---
 
@@ -98,5 +102,5 @@ AI_PROVIDER=siliconflow AI_MODEL=deepseek-ai/DeepSeek-V3 AI_API_KEY=sk-xxx npm r
 > - **内测口令**：`<TEST_ACCESS_CODE>`（请勿外传）
 > - **怎么玩**：
 >   1. 仅限 **18 岁以上**成年人参与；站内所有角色均由 AI 扮演，不是真人。
->   2. 无需自己配置 API Key，直接进入角色对话即可使用平台托管 AI（普通用户每日享免费体验额度，开通模拟会员可提升每日额度）；阅读满 5 秒并在对话中完成章节目标（或 3 轮有效互动）即可开放下一章。
+>   2. 无需自己配置 API Key，直接进入角色对话即可使用平台托管 AI（普通用户每日享免费体验额度；会员资格由内测方发放的兑换码或服务端白名单决定，兑换后每日额度提升至 80 条）；阅读满 5 秒并在对话中完成章节目标（或 3 轮有效互动）即可开放下一章。
 >   4. 站内赠送金币、模拟充值、会员与应援**全部是内测模拟数值，不会产生任何真实扣款**，请放心点击体验！

@@ -1,6 +1,14 @@
 // AI 回复：由同源服务端统一托管模型与密钥；仅在模型服务不可用时回退到本地演示回复并明确标注。
 const AI = {
-  isCrisis(text) { return SEED.crisisWords.some(word => text.includes(word)); },
+  isCrisis(text) {
+    const raw = String(text || "");
+    if (!raw.trim()) return false;
+    const squeezed = raw.replace(/[\s\u200b-\u200d\ufeff]+/g, "");
+    if (SEED.crisisWords.some(word => raw.includes(word) || squeezed.includes(word))) return true;
+    return /(?:自\s*杀|轻\s*生|自\s*残|割\s*腕|跳\s*楼|上\s*吊|吞\s*药|烧\s*炭)/.test(raw)
+      || /不想(?:再)?活|活不下去|活着(?:没意思|没意义|好累|太累)|想死|去死|不如死|死了算了|想结束(?:生命|自己)|一了百了/.test(raw)
+      || /想从此消失|不想存在|不想出现在这个世界/.test(raw);
+  },
 
   extractMemories(text) {
     const pattern = /(我叫[^，。！？,.!?\s]{1,10}|我是[^，。！？,.!?]{2,16}|我(?:很|最|超)?喜欢[^，。！？,.!?]{1,16}|我(?:不喜欢|讨厌|怕)[^，。！？,.!?]{1,16}|我在[^，。！？,.!?]{2,16}(?:工作|上班|读书|上学)|我的生日是[^，。！？,.!?]{2,10})/g;
@@ -41,22 +49,29 @@ const AI = {
   async reply(char, history, userText) {
     const chapterId = Store.state.currentChapter[char.id];
     const chapter = chapterId ? Store.chapter(chapterId) : null;
-    const messages = [{ role: "system", content: this.systemPrompt(char, chapter, Store.memories(char.id)) }];
+    const messages = [];
     history.slice(-16).forEach(message => {
       if (message.role === "user") messages.push({ role: "user", content: message.text });
       if (message.role === "char") messages.push({ role: "assistant", content: message.text });
     });
+    const isSeedCharacter = SEED.characters.some(item => item && item.id === char.id);
+    const isSeedChapter = chapter && SEED.chapters.some(item => item && item.id === chapter.id);
+    const payload = {
+      charId: char.id,
+      chapterId: chapter ? chapter.id : "",
+      messages
+    };
+    if (!isSeedCharacter) payload.character = { name: char.name, persona: char.persona };
+    if (chapter && !isSeedChapter) {
+      payload.chapter = { no: chapter.no, title: chapter.title, summary: chapter.summary };
+    }
 
     let response;
     try {
       response = await fetch("/api/chat", {
         method: "POST",
         headers: { "content-type": "application/json", "x-client-id": Store.state.clientId },
-        body: JSON.stringify({
-          charId: char.id,
-          isMember: Store.isMember(),
-          messages
-        })
+        body: JSON.stringify(payload)
       });
     } catch (networkError) {
       await new Promise(resolve => setTimeout(resolve, 250));

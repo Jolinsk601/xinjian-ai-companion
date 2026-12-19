@@ -31,9 +31,11 @@ function parseCookies(cookieHeader) {
   return cookies;
 }
 
-function clientAddress(request) {
+function clientAddress(request, trustProxy = false) {
+  const socketAddress = (request.socket && request.socket.remoteAddress) || "unknown";
+  if (!trustProxy) return socketAddress;
   const forwarded = String(request.headers["x-forwarded-for"] || "").split(",")[0].trim();
-  return forwarded || (request.socket && request.socket.remoteAddress) || "unknown";
+  return forwarded || socketAddress;
 }
 
 function renderAccessGateHtml() {
@@ -101,6 +103,7 @@ function renderAccessGateHtml() {
 
 function createAccessGate(config = {}) {
   const accessCode = String(config.testAccessCode || "").trim();
+  const trustProxy = Boolean(config.trustProxy);
   const enabled = accessCode.length > 0;
   const expectedToken = enabled ? deriveCookieToken(accessCode) : "";
   const maxFailedPerMinute = Number.isInteger(config.maxAuthFailuresPerMinute) && config.maxAuthFailuresPerMinute > 0
@@ -136,7 +139,7 @@ function createAccessGate(config = {}) {
 
   function verifyPasscode(request, candidate) {
     if (!enabled) return { ok: true, cookieHeader: "" };
-    const ip = clientAddress(request);
+    const ip = clientAddress(request, trustProxy);
     if (isRateLimited(ip)) {
       throw Object.assign(new Error("口令尝试过于频繁，请 1 分钟后再试"), { status: 429, code: "too_many_attempts" });
     }
@@ -146,7 +149,7 @@ function createAccessGate(config = {}) {
       throw Object.assign(new Error("内测访问口令不正确"), { status: 401, code: "invalid_access_code" });
     }
     failedByIp.delete(ip);
-    const isHttps = String(request.headers["x-forwarded-proto"] || "").toLowerCase() === "https";
+    const isHttps = trustProxy && String(request.headers["x-forwarded-proto"] || "").toLowerCase() === "https";
     const cookieHeader = [
       `${ACCESS_COOKIE_NAME}=${expectedToken}`,
       "Path=/",
