@@ -182,10 +182,17 @@ function createUsageStore(storage, options = {}) {
     };
   }
 
-  async function refundDailyQuota(clientId, day = shanghaiDay()) {
+  async function refundDailyQuota(clientId, day = shanghaiDay(), deleted = false) {
     const dayBucket = usage.dailyRequests[day];
     const used = dayBucket && Number(dayBucket[clientId]) || 0;
-    if (used <= 0) return { refunded: false, used: used, day };
+    if (used <= 0 && deleted && Number(usage.deletedRequestTotals[day]) > 0) {
+      usage.deletedRequestTotals[day] -= 1;
+      if (!usage.deletedRequestTotals[day]) delete usage.deletedRequestTotals[day];
+      usage.updatedAt = Date.now();
+      await storage.writeJsonAtomic(USAGE_FILE, usage);
+      return { refunded: true, used: 0, day };
+    }
+    if (used <= 0) return { refunded: false, used, day };
     if (used <= 1) delete dayBucket[clientId];
     else dayBucket[clientId] = used - 1;
     if (Object.keys(dayBucket).length === 0) delete usage.dailyRequests[day];

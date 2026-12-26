@@ -905,13 +905,16 @@ function createAppServer(options = {}) {
           scheduleMemoryUpdate({ clientId, charId, messages, chapterId, connection });
           return;
         } catch (providerError) {
-          if (deleting.has(clientId) || revoked.has(sessionHash(clientId))) {
-            throw Object.assign(new Error("会话已删除"), { status: 401, code: "session_required" });
+          const deleted = deleting.has(clientId) || revoked.has(sessionHash(clientId));
+          if (providerError.code !== "session_required") {
+            try {
+              await usageStore.refundDailyQuota(clientId, quota.day, deleted);
+            } catch (refundError) {
+              /* 退款失败不覆盖上游错误，下一次额度判断会继续受持久化状态约束 */
+            }
           }
-          try {
-            await usageStore.refundDailyQuota(clientId, quota.day);
-          } catch (refundError) {
-            /* 退款失败不覆盖上游错误，下一次额度判断会继续受持久化状态约束 */
+          if (deleted || deleting.has(clientId) || revoked.has(sessionHash(clientId))) {
+            throw Object.assign(new Error("会话已删除"), { status: 401, code: "session_required" });
           }
           await eventStore.record({
             type: "chat_request",

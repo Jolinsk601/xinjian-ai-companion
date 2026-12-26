@@ -506,6 +506,34 @@ test("event deletion recovers other clients from backup if live log is corrupt",
   }
 });
 
+test("a failed in-flight chat refunds anonymous usage after account deletion", async () => {
+  let rejectProvider;
+  let signalProvider;
+  const called = new Promise(resolve => { signalProvider = resolve; });
+  const srv = await startServer({ fetchImpl: () => {
+    signalProvider();
+    return new Promise((_resolve, reject) => { rejectProvider = reject; });
+  } });
+  try {
+    const cookie = testCookie("client_pending_failure");
+    const chat = fetch(`${srv.baseUrl}/api/chat`, {
+      method: "POST", headers: { "content-type": "application/json", cookie },
+      body: JSON.stringify({ charId: "lin", messages: [{ role: "user", content: "你好" }] })
+    });
+    await called;
+    const deleted = await fetch(`${srv.baseUrl}/api/account/data`, { method: "DELETE", headers: { cookie } });
+    assert.equal(deleted.status, 200);
+    rejectProvider(new Error("upstream unavailable"));
+    assert.equal((await chat).status, 401);
+    const stored = JSON.parse(readFileSync(join(srv.dataDir, "usage.json"), "utf8"));
+    assert.equal(Object.values(stored.deletedRequestTotals || {}).reduce((sum, n) => sum + n, 0), 0);
+    assert.doesNotMatch(readFileSync(join(srv.dataDir, "events.jsonl"), "utf8"), /client_pending_failure/);
+  } finally {
+    await srv.close();
+    srv.cleanup();
+  }
+});
+
 test("account deletion retains only anonymous daily usage for platform cap", async () => {
   const dataDir = mkdtempSync(join(tmpdir(), "xinjian-usage-delete-"));
   try {
