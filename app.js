@@ -476,8 +476,8 @@ const App = {
     const enough = balance >= ch.price;
     this.modal(`
       <h3>解锁第 ${ch.no} 章 ·《${esc(ch.title)}》</h3>
-      <p class="soft">需要 🪙 ${ch.price}，${id === "lin-2" ? "本章服务端体验金币" : "当前余额"} 🪙 ${balance}。其中 ${Math.round(SEED.pricing.split.chapter * 100)}% 归创作者。</p>
-      ${id === "lin-2" ? '<p class="muted">本章使用服务端赠送的内测币；本地模拟充值不计入。</p>' : ""}
+      <p class="soft">需要 🪙 ${ch.price}，${id === "lin-2" ? "本章服务端体验金币" : "当前余额"} 🪙 ${balance}。${id === "lin-2" ? "" : `其中 ${Math.round(SEED.pricing.split.chapter * 100)}% 归创作者。`}</p>
+      ${id === "lin-2" ? '<p class="muted">本章使用服务端赠送的内测币，不计入创作者收益；本地模拟充值不计入。</p>' : ""}
       <div class="row" style="margin-top:16px">
         <button class="btn ghost" data-act="close">再想想</button>
         ${enough ? `<button class="btn" data-act="confirm-unlock" data-id="${id}">确认解锁</button>`
