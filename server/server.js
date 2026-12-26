@@ -434,7 +434,10 @@ function createAppServer(options = {}) {
 
   function scheduleMemoryUpdate(args) {
     // 主聊天响应后异步触发；队列串行化，且不消耗用户主对话配额。
-    const task = scheduleMemoryTask(() => runMemoryUpdate(args));
+    const task = scheduleMemoryTask(() => {
+      if (deleting.has(args.clientId) || revoked.has(sessionHash(args.clientId))) return;
+      return runMemoryUpdate(args);
+    });
     task.catch(() => {});
     return task;
   }
@@ -844,6 +847,9 @@ function createAppServer(options = {}) {
             maxTokens: config.maxOutputTokens,
             fetchImpl
           });
+          if (deleting.has(clientId) || revoked.has(sessionHash(clientId))) {
+            throw Object.assign(new Error("会话已删除"), { status: 401, code: "session_required" });
+          }
           const tokenCounts = extractTokenCounts(result.usage);
           await eventStore.record({
             type: "chat_request",
@@ -888,6 +894,9 @@ function createAppServer(options = {}) {
           scheduleMemoryUpdate({ clientId, charId, messages, chapterId, connection });
           return;
         } catch (providerError) {
+          if (deleting.has(clientId) || revoked.has(sessionHash(clientId))) {
+            throw Object.assign(new Error("会话已删除"), { status: 401, code: "session_required" });
+          }
           try {
             await usageStore.refundDailyQuota(clientId, quota.day);
           } catch (refundError) {
