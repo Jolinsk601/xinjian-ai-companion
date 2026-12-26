@@ -205,7 +205,11 @@ function createStorage(options = {}) {
   function filterJsonlAndBackup(name, predicate) {
     const filePath = resolveFile(name);
     return enqueue(async () => {
-      const raw = fs.existsSync(filePath) ? await fsp.readFile(filePath, "utf8") : "";
+      let raw = fs.existsSync(filePath) ? await fsp.readFile(filePath, "utf8") : "";
+      if (!fs.existsSync(filePath) || (raw.trim() && !parseJsonlContent(raw).length)) {
+        const backupPath = `${filePath}.bak`;
+        if (fs.existsSync(backupPath)) raw = await fsp.readFile(backupPath, "utf8");
+      }
       const records = parseJsonlContent(raw).filter(predicate);
       const payload = records.map(item => JSON.stringify(item)).join("\n") + (records.length ? "\n" : "");
       await writeAtomicRaw(filePath, payload);

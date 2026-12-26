@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, readFileSync } from "node:fs";
+import { mkdtempSync, rmSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -484,5 +484,20 @@ test("a pending model reply cannot restore data after account deletion", async (
   } finally {
     release();
     await srv.close(); srv.cleanup();
+  }
+});
+
+test("event deletion recovers other clients from backup if live log is corrupt", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "xinjian-event-recover-"));
+  try {
+    const storage = createStorage({ dataDir });
+    const events = createEventStore(storage);
+    await events.record({ type: "visit", clientId: "other_client" });
+    writeFileSync(join(dataDir, "events.jsonl.bak"), readFileSync(join(dataDir, "events.jsonl")));
+    writeFileSync(join(dataDir, "events.jsonl"), "not-json\n");
+    await events.deleteClient("deleted_client");
+    assert.equal(events.readAll().filter(event => event.clientId === "other_client").length, 1);
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true });
   }
 });
