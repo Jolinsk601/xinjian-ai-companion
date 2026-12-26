@@ -151,6 +151,7 @@ const Views = {
     return `
       <a class="muted" href="#/character/${c.id}">← ${esc(c.name)}</a>
       <h1>第 ${ch.no} 章 · ${esc(ch.title)}</h1>
+      ${ch.id === "lin-2" && Store.state.story["lin-1"]?.drink ? `<p class="pill-note">林晏记得你第一次选的 ${esc(Store.state.story["lin-1"].drink)}。</p>` : ""}
       ${ch.scenes.map(s => s.who === "char"
         ? `<div class="scene char"><b>${esc(c.name)}：</b>${esc(s.text)}</div>`
         : `<div class="scene narration">${esc(s.text)}</div>`).join("")}
@@ -178,6 +179,8 @@ const Views = {
     const progress = ch ? Store.progress(ch.id) : null;
     const nextCh = ch ? Store.chapters(id).find(item => item.no === ch.no + 1) : null;
     const targetTurns = RuntimeConfig.values.minValidTurns;
+    const story = ch && Store.state.story[ch.id];
+    const storyChoices = story && !story.completed ? story.options || [] : [];
     const suggestionState = ch ? Store.chatSuggestionState(id, ch.id) : { pending: false, replies: [] };
     const suggestionsPending = Boolean(ch && suggestionState.pending);
     const suggestions = suggestionsPending
@@ -196,8 +199,10 @@ const Views = {
           </div>
           <a class="btn sm ghost" href="#/memory/${c.id}">记忆</a>
         </div>
-        ${ch && progress && !progress.eligible ? `<div class="chat-goal-note">本章目标：${esc(ch.goal ? ch.goal.prompt : "完成有效互动")} · 有效对话 ${progress.validTurns}/${targetTurns}${progress.goalMet ? " · 目标已达成" : ""}</div>` : ""}
+        ${ch && progress && !progress.eligible ? `<div class="chat-goal-note">本章目标：${esc(ch.goal ? ch.goal.prompt : "完成有效互动")}${story ? ` · 剧情节点 ${story.stage + 1}/2` : ` · 有效对话 ${progress.validTurns}/${targetTurns}`}</div>` : ""}
         <div class="msgs" id="msgs">${chatBody}</div>
+        ${storyChoices.length ? `<div class="suggest-row" aria-label="剧情选择">${storyChoices.map(option => `<button class="suggest-chip" type="button" data-act="story-choice" data-id="${ch.id}" data-choice="${esc(option.id)}">${esc(option.label)}</button>`).join("")}</div>` : ""}
+        ${ch && Store.state.storyRefusals[id] ? `<div class="suggest-row">想暂时离开这一幕？<button class="suggest-chip" type="button" data-act="free-chat" data-id="${id}">转为自由聊天</button><button class="suggest-chip" type="button" data-act="keep-story" data-id="${id}">继续剧情</button></div>` : ""}
         ${suggestionsPending
           ? `<div class="suggest-waiting">正在等 TA 回应……</div>`
           : suggestions.length
@@ -243,7 +248,8 @@ const Views = {
       </div>`;
     }
     if (m.role === "fallback") return `<div class="msg char"><div class="muted" style="font-size:11px;margin-bottom:4px">演示回复（模型服务暂不可用兜底）</div>${this.theaterHtml(m.text)}</div>`;
-    if (m.role === "char") return `<div class="msg char">${this.theaterHtml(m.text)}</div>`;
+    if (m.role === "char") return `<div class="msg char">${m.opening ? "" : `<div class="muted" style="font-size:11px;margin-bottom:4px">模型回复</div>`}${this.theaterHtml(m.text)}</div>`;
+    if (m.role === "story") return `<div class="msg char"><div class="muted" style="font-size:11px;margin-bottom:4px">剧情节点</div>${this.theaterHtml(m.text)}</div>`;
     return `<div class="msg ${m.role}">${esc(m.text)}</div>`;
   },
 
@@ -592,7 +598,7 @@ const Views = {
           · <b>隐私边界</b>：完整聊天记录仅存于本机浏览器；你添加的记忆支持随时编辑或删除（删除后不再召回）。<br>
           · <b>内测说明</b>：当前内测期间，金币、体验币与会员均不会产生真实扣款。
         </div>
-        <button class="btn ghost block" data-act="reset">清空本机体验数据</button>
+        <button class="btn ghost block" data-act="reset">删除本机及服务端体验数据</button>
         ${RuntimeConfig.values.accessGateEnabled ? `<button class="btn ghost block" data-act="logout-access" style="margin-top:8px">退出内测访问</button>` : ""}
       </div>`;
   },

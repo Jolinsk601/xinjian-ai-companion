@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
 const require = createRequire(import.meta.url);
+const { createSessionManager } = require("../server/src/session.js");
+const testSession = createSessionManager({ sessionSecret: "xinjian-test-session-secret" });
+const testCookie = id => `xinjian_session=${testSession.sign(id)}`;
 const { assertSafeExposure, createAppServer } = require("../server/server.js");
 
 async function startServer(extra = {}) {
@@ -14,6 +17,7 @@ async function startServer(extra = {}) {
     dataDir,
     config: {
       port: 0,
+      sessionSecret: "xinjian-test-session-secret",
       aiApiKey: "sk-server-security-key",
       ...(extra.config || {})
     },
@@ -51,7 +55,7 @@ test("chat rejects client system messages and assembles persona, rules and read-
     fetchImpl: okProvider(calls)
   });
   try {
-    const headers = { "content-type": "application/json", "x-client-id": "client_sec_system" };
+    const headers = { "content-type": "application/json", "cookie": testCookie("client_sec_system") };
     const systemAttempt = await fetch(`${srv.baseUrl}/api/chat`, {
       method: "POST",
       headers,
@@ -134,8 +138,8 @@ test("signed session cookie binds clientId and server-issued membership codes co
     fetchImpl: okProvider(calls)
   });
   try {
-    const aHeaders = { "content-type": "application/json", "x-client-id": "client_session_a" };
-    const bHeaders = { "content-type": "application/json", "x-client-id": "client_session_b" };
+    const aHeaders = { "content-type": "application/json", "cookie": testCookie("client_session_a") };
+    const bHeaders = { "content-type": "application/json", "cookie": testCookie("client_session_b") };
 
     const created = await fetch(`${srv.baseUrl}/api/memory`, {
       method: "POST",
@@ -143,10 +147,11 @@ test("signed session cookie binds clientId and server-issued membership codes co
       body: JSON.stringify({ charId: "lin", text: "会话绑定测试记忆", category: "manual" })
     });
     assert.equal(created.status, 201);
-    const setCookie = created.headers.get("set-cookie") || "";
+    const issued = await fetch(`${srv.baseUrl}/api/session`);
+    const setCookie = issued.headers.get("set-cookie") || "";
     assert.match(setCookie, /xinjian_session=/);
     assert.match(setCookie, /HttpOnly/);
-    const cookieA = setCookie.split(";")[0];
+    const cookieA = aHeaders.cookie;
 
     // A valid signed cookie wins over a forged header clientId.
     const readAsA = await fetch(`${srv.baseUrl}/api/memory?charId=lin`, {
@@ -161,24 +166,25 @@ test("signed session cookie binds clientId and server-issued membership codes co
     const readAsB = await fetch(`${srv.baseUrl}/api/memory?charId=lin`, {
       headers: { ...bHeaders, cookie: tampered }
     });
-    assert.deepEqual((await readAsB.json()).memories, []);
+    assert.equal(readAsB.status, 401);
+    assert.equal((await readAsB.json()).error, "session_required");
 
     // Membership is granted only by a server-side redemption code.
     const forgedStatus = await (await fetch(`${srv.baseUrl}/api/membership/status`, {
-      headers: { "x-client-id": "client_member_new" }
+      headers: { "cookie": testCookie("client_member_new") }
     })).json();
     assert.equal(forgedStatus.member, false);
 
     const invalid = await fetch(`${srv.baseUrl}/api/membership/redeem`, {
       method: "POST",
-      headers: { "content-type": "application/json", "x-client-id": "client_member_new" },
+      headers: { "content-type": "application/json", "cookie": testCookie("client_member_new") },
       body: JSON.stringify({ code: "WRONG-CODE" })
     });
     assert.equal(invalid.status, 400);
 
     const redeemed = await fetch(`${srv.baseUrl}/api/membership/redeem`, {
       method: "POST",
-      headers: { "content-type": "application/json", "x-client-id": "client_member_new" },
+      headers: { "content-type": "application/json", "cookie": testCookie("client_member_new") },
       body: JSON.stringify({ code: "BETA-MEMBER-2026" })
     });
     const redeemedBody = await redeemed.json();
@@ -188,14 +194,14 @@ test("signed session cookie binds clientId and server-issued membership codes co
     // Reusing the same code from another client is refused.
     const reused = await fetch(`${srv.baseUrl}/api/membership/redeem`, {
       method: "POST",
-      headers: { "content-type": "application/json", "x-client-id": "client_member_other" },
+      headers: { "content-type": "application/json", "cookie": testCookie("client_member_other") },
       body: JSON.stringify({ code: "BETA-MEMBER-2026" })
     });
     assert.equal(reused.status, 409);
 
     const chatRes = await fetch(`${srv.baseUrl}/api/chat`, {
       method: "POST",
-      headers: { "content-type": "application/json", "x-client-id": "client_member_new" },
+      headers: { "content-type": "application/json", "cookie": testCookie("client_member_new") },
       body: JSON.stringify({ charId: "lin", isMember: false, messages: [{ role: "user", content: "你好" }] })
     });
     const chatBody = await chatRes.json();
@@ -242,7 +248,7 @@ test("provider failure refunds both the user and global daily quota", async () =
     fetchImpl
   });
   try {
-    const headers = { "content-type": "application/json", "x-client-id": "client_sec_refund" };
+    const headers = { "content-type": "application/json", "cookie": testCookie("client_sec_refund") };
     const payload = { charId: "lin", messages: [{ role: "user", content: "你好" }] };
     const failed = await fetch(`${srv.baseUrl}/api/chat`, { method: "POST", headers, body: JSON.stringify(payload) });
     assert.equal(failed.status, 502);
@@ -265,7 +271,7 @@ test("crisis detection covers expanded and obfuscated expressions across all rec
   const calls = [];
   const srv = await startServer({ fetchImpl: okProvider(calls) });
   try {
-    const headers = { "content-type": "application/json", "x-client-id": "client_sec_crisis" };
+    const headers = { "content-type": "application/json", "cookie": testCookie("client_sec_crisis") };
     const blocked = await fetch(`${srv.baseUrl}/api/chat`, {
       method: "POST",
       headers,
@@ -314,7 +320,7 @@ test("write endpoints are rate limited per client and ignore spoofed X-Forwarded
     }
   });
   try {
-    const headers = { "content-type": "application/json", "x-client-id": "client_sec_rate" };
+    const headers = { "content-type": "application/json", "cookie": testCookie("client_sec_rate") };
     const forward = ip => ({ ...headers, "x-forwarded-for": ip });
 
     for (let i = 0; i < 2; i += 1) {
@@ -361,6 +367,59 @@ test("write endpoints are rate limited per client and ignore spoofed X-Forwarded
       body: JSON.stringify({ chapterId: "lin-1", readSeconds: 10, userTurns: ["今天有点累想喝拿铁"] })
     });
     assert.equal(chapterLimited.status, 429);
+  } finally {
+    await srv.close();
+    srv.cleanup();
+  }
+});
+
+test("model-versus-demo events record safe source and failure codes without request content", async () => {
+  const srv = await startServer();
+  try {
+    const response = await fetch(`${srv.baseUrl}/api/events`, {
+      method: "POST", headers: { "content-type": "application/json", cookie: testCookie("client_source_a") },
+      body: JSON.stringify({ events: [
+        { type: "message_source", source: "deepseek", model: "deepseek-chat", chapterId: "lin-1", fallback: false, status: 200, text: "不要存聊天正文" },
+        { type: "message_source", source: "demo", errorCode: "provider_timeout", fallback: true, status: 504, apiKey: "sk-should-not-persist" }
+      ] })
+    });
+    assert.equal(response.status, 200);
+    const content = readFileSync(join(srv.dataDir, "events.jsonl"), "utf8");
+    assert.match(content, /provider_timeout/);
+    assert.match(content, /deepseek-chat/);
+    assert.doesNotMatch(content, /不要存聊天正文|sk-should-not-persist/);
+  } finally {
+    await srv.close(); srv.cleanup();
+  }
+});
+
+test("a forged client ID cannot claim data; deletion removes server records and revokes the session", async () => {
+  const srv = await startServer({ fetchImpl: okProvider() });
+  try {
+    const issued = await fetch(`${srv.baseUrl}/api/session`);
+    const { clientId } = await issued.json();
+    const cookie = issued.headers.get("set-cookie").split(";")[0];
+    assert.match(clientId, /^client_[A-Za-z0-9_-]{32}$/);
+    const headers = { cookie, "content-type": "application/json" };
+    assert.equal((await fetch(`${srv.baseUrl}/api/memory`, {
+      method: "POST", headers,
+      body: JSON.stringify({ charId: "lin", text: "只属于会话的记忆", category: "manual" })
+    })).status, 201);
+    const stolen = await fetch(`${srv.baseUrl}/api/memory?charId=lin`, {
+      headers: { "x-client-id": clientId }
+    });
+    assert.equal(stolen.status, 401);
+    const removed = await fetch(`${srv.baseUrl}/api/account/data`, { method: "DELETE", headers });
+    assert.equal(removed.status, 200);
+    assert.equal((await fetch(`${srv.baseUrl}/api/memory?charId=lin`, { headers })).status, 401);
+    for (const name of ["memories.json", "memories.json.bak", "events.jsonl", "events.jsonl.bak", "revoked-sessions.json"]) {
+      const content = readFileSync(join(srv.dataDir, name), "utf8");
+      assert.doesNotMatch(content, /只属于会话的记忆/);
+      if (name !== "revoked-sessions.json") assert.doesNotMatch(content, new RegExp(clientId));
+    }
+    const nextSession = await fetch(`${srv.baseUrl}/api/session`, { headers });
+    const next = await nextSession.json();
+    assert.notEqual(next.clientId, clientId);
   } finally {
     await srv.close();
     srv.cleanup();

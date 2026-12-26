@@ -8,6 +8,9 @@ import test from "node:test";
 import vm from "node:vm";
 
 const require = createRequire(import.meta.url);
+const { createSessionManager } = require("../server/src/session.js");
+const testSession = createSessionManager({ sessionSecret: "xinjian-test-session-secret" });
+const testCookie = id => `xinjian_session=${testSession.sign(id)}`;
 const { createAppServer } = require("../server/server.js");
 const { loadSeedData } = require("../server/src/prompt.js");
 const { estimateTokens } = require("../server/src/prompt.js");
@@ -77,7 +80,7 @@ test("server prompt injects scene/storyRecap/hook/goal for the current chapter w
   };
   const server = createAppServer({
     dataDir,
-    config: { port: 0, aiApiKey: "sk-theater-test", freeDailyRequestLimit: 10, memberDailyRequestLimit: 80 },
+    config: { port: 0, sessionSecret: "xinjian-test-session-secret", aiApiKey: "sk-theater-test", freeDailyRequestLimit: 10, memberDailyRequestLimit: 80 },
     fetchImpl
   });
   await new Promise((resolve, reject) => {
@@ -86,7 +89,7 @@ test("server prompt injects scene/storyRecap/hook/goal for the current chapter w
   });
   const baseUrl = `http://127.0.0.1:${server.address().port}`;
   try {
-    const headers = { "content-type": "application/json", "x-client-id": "client_theater_prompt" };
+    const headers = { "content-type": "application/json", "cookie": testCookie("client_theater_prompt") };
     const history = [];
     for (let i = 1; i <= 10; i += 1) {
       history.push({ role: "user", content: `第${i}轮：今天工作有点累，想找人说说话` });
@@ -114,11 +117,11 @@ test("server prompt injects scene/storyRecap/hook/goal for the current chapter w
     assert.match(system, new RegExp(chapter.hook.slice(0, 10)));
     assert.match(system, /【当前章节目标】/);
     assert.match(system, /【目标关键词】/);
-    assert.match(system, /轻承接 → 拉回场景 → 留剧情钩子/);
+    assert.match(system, /先认真回应用户，再用当前节点里的具体事件邀请选择/);
     assert.match(system, /中文圆括号（……）包裹/);
     assert.match(system, /原来是这样……然后呢？/);
-    assert.match(system, /外卖、几点/);
-    assert.match(system, /严禁把话题停留在纯日常陪聊上/);
+    assert.match(system, /外卖、时间/);
+    assert.match(system, /自由聊天模式不强制回剧情/);
     assert.match(system, /严禁/);
     // P0 prompt boundaries remain in place.
     assert.match(system, /【规则（最高优先级）】/);
@@ -182,7 +185,7 @@ test("chapter entry shows an idempotent stage card and openingLine without spend
   assert.equal(result.quotaUsed, 0, "local chapter opening must not consume chat quota");
   assert.match(result.html, /stage-card/);
   assert.match(result.html, /第 2 章 · 本章定场/);
-  assert.match(result.html, /<div class="stage-title">《熟客的名字》<\/div>/);
+  assert.match(result.html, /<div class="stage-title">《灯下的旧照片》<\/div>/);
   assert.match(result.html, /data-act="suggest-reply"/);
   for (const reply of result.suggestions) assert.ok(result.html.includes(reply));
   assert.match(result.actionHtml, /<span class="stage-action">（轻轻放下杯子）<\/span>/);
@@ -256,7 +259,7 @@ test("chat API returns dynamic suggestions from a single model call, strips the 
   };
   const server = createAppServer({
     dataDir,
-    config: { port: 0, aiApiKey: "sk-suggestions-test", freeDailyRequestLimit: 10, memberDailyRequestLimit: 80 },
+    config: { port: 0, sessionSecret: "xinjian-test-session-secret", aiApiKey: "sk-suggestions-test", freeDailyRequestLimit: 10, memberDailyRequestLimit: 80 },
     fetchImpl
   });
   await new Promise((resolve, reject) => {
@@ -265,7 +268,7 @@ test("chat API returns dynamic suggestions from a single model call, strips the 
   });
   const baseUrl = `http://127.0.0.1:${server.address().port}`;
   try {
-    const headers = { "content-type": "application/json", "x-client-id": "client_suggestions_test" };
+    const headers = { "content-type": "application/json", "cookie": testCookie("client_suggestions_test") };
     const first = await fetch(`${baseUrl}/api/chat`, {
       method: "POST",
       headers,
@@ -302,12 +305,11 @@ test("chat API returns dynamic suggestions from a single model call, strips the 
     assert.equal(secondBody.text.includes("照片里的人"), true);
     assert.equal(secondBody.suggestions.length >= 2 && secondBody.suggestions.length <= 3, true);
     assert.equal(secondBody.suggestions.includes("那张照片里的人是谁？"), false, "fallback must filter sent items");
-    assert.equal(secondBody.suggestions.includes("最近确实总是失眠"), true);
+    assert.equal(secondBody.suggestions.every(item => item !== "那张照片里的人是谁？"), true);
 
     const secondMain = mainCalls[mainCalls.length - 1];
     const secondSystem = secondMain.messages[0].content;
-    assert.match(secondSystem, /【本幕收束提示】本章目标已达成/);
-    assert.match(secondSystem, /温柔的停顿或留白/);
+    assert.doesNotMatch(secondSystem, /【本幕收束提示】本章目标已达成/, "client-declared completion must not alter the prompt");
     const totalTokens = secondMain.messages.reduce((sum, message) => sum + estimateTokens(message.content) + 4, 0);
     assert.equal(totalTokens <= 4000, true, `context tokens must stay <= 4000, got ${totalTokens}`);
 

@@ -1,4 +1,5 @@
 const { GOALS } = require("./chapter-validation");
+const { chooseStory, storyView } = require("./story");
 const { shanghaiDay } = require("./events");
 
 const USAGE_FILE = "usage.json";
@@ -9,7 +10,8 @@ function defaultUsageState() {
     schemaVersion: 1,
     updatedAt: 0,
     dailyRequests: {},
-    chapterCompletions: {}
+    chapterCompletions: {},
+    story: {}
   };
 }
 
@@ -92,6 +94,23 @@ function createUsageStore(storage, options = {}) {
     storage.readJsonSync(CUSTOM_CHAPTERS_FILE, defaultCustomChaptersState())
   );
   customChapters.byClient = customChapters.byClient && typeof customChapters.byClient === "object" ? customChapters.byClient : {};
+
+  function getStory(clientId, chapterId) {
+    const state = usage.story && usage.story[clientId] || {};
+    return chapterId ? storyView(chapterId, state) : {
+      "lin-1": storyView("lin-1", state),
+      "lin-2": storyView("lin-2", state)
+    };
+  }
+
+  async function selectStoryChoice(clientId, chapterId, choiceId) {
+    usage.story = usage.story || {};
+    const state = usage.story[clientId] || {};
+    const result = chooseStory(state, chapterId, choiceId);
+    usage.story[clientId] = { ...state, [chapterId]: result.chapter };
+    await storage.writeJsonAtomic(USAGE_FILE, usage);
+    return { ...result, state: getStory(clientId, chapterId) };
+  }
 
   function getDailyUsed(clientId, day = shanghaiDay()) {
     return (usage.dailyRequests[day] && usage.dailyRequests[day][clientId]) || 0;
@@ -192,7 +211,22 @@ function createUsageStore(storage, options = {}) {
     return saved;
   }
 
+  async function deleteClient(clientId) {
+    for (const day of Object.keys(usage.dailyRequests)) {
+      delete usage.dailyRequests[day][clientId];
+      if (!Object.keys(usage.dailyRequests[day]).length) delete usage.dailyRequests[day];
+    }
+    delete usage.chapterCompletions[clientId];
+    if (usage.story) delete usage.story[clientId];
+    delete customChapters.byClient[clientId];
+    await storage.replaceJsonAndBackup(USAGE_FILE, usage);
+    await storage.replaceJsonAndBackup(CUSTOM_CHAPTERS_FILE, customChapters);
+  }
+
   return {
+    deleteClient,
+    getStory,
+    selectStoryChoice,
     getDailyUsed,
     getGlobalDailyUsed,
     consumeDailyQuota,

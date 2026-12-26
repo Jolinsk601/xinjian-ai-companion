@@ -14,6 +14,8 @@ const Store = {
       unlocked: {},          // chapterId: true
       completed: {},         // chapterId: true
       chapterProgress: {},   // chapterId: reading and interaction validation
+      story: {},             // authoritative scene choices from server
+      storyRefusals: {},
       supports: {},          // creatorId: until timestamp
       chats: {},             // charId: [{role, text, ts}]
       demoTurns: {},         // charId: completed local demo turns
@@ -56,6 +58,8 @@ const Store = {
       this.state.chatSuggestions = this.state.chatSuggestions && typeof this.state.chatSuggestions === "object" ? this.state.chatSuggestions : {};
       this.state.foldDismissed = this.state.foldDismissed && typeof this.state.foldDismissed === "object" ? this.state.foldDismissed : {};
       this.state.chapterProgress = this.state.chapterProgress || {};
+      this.state.story = this.state.story || {};
+      this.state.storyRefusals = this.state.storyRefusals || {};
       this.state.clientId = this.state.clientId || this.defaults().clientId;
       this.state.profile = Object.assign(this.defaults().profile, this.state.profile || {});
       this.state.creatorProfile = Object.assign(this.defaults().creatorProfile, this.state.creatorProfile || {});
@@ -77,7 +81,13 @@ const Store = {
     try { localStorage.setItem(STORE_KEY, JSON.stringify(this.state)); } catch (e) { /* 存储满或被禁用时忽略 */ }
   },
 
-  reset() { localStorage.removeItem(STORE_KEY); this.load(); },
+  reset() {
+    for (let index = localStorage.length - 1; index >= 0; index -= 1) {
+      const key = localStorage.key(index);
+      if (key === STORE_KEY || key.startsWith("xinjian_unclaimed_")) localStorage.removeItem(key);
+    }
+    this.state = this.defaults();
+  },
 
   track(type, data = {}) {
     const entry = Object.assign({ type, ts: Date.now() }, data);
@@ -265,7 +275,9 @@ const Store = {
     if (!hasOpening && ch.openingLine) {
       msgs.push({
         role: "char",
-        text: ch.openingLine,
+        text: ch.id === "lin-2" && this.state.story["lin-1"]?.drink
+          ? ch.openingLine.replace("昨晚那杯我还记得", `昨晚你选的${this.state.story["lin-1"].drink}，我还记得`)
+          : ch.openingLine,
         chapterId: ch.id,
         opening: true,
         ts: now + 1
@@ -299,7 +311,9 @@ const Store = {
       progress.validTexts.push(String(text).trim());
       progress.validTurns = progress.validTexts.length;
     }
-    progress.goalMet = Validation.goalMet(ch, progress.validTexts);
+    progress.goalMet = (ch.id === "lin-1" || ch.id === "lin-2")
+      ? Boolean(this.state.story[ch.id]?.completed)
+      : Validation.goalMet(ch, progress.validTexts);
     this.save();
     return progress;
   },

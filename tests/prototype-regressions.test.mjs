@@ -64,7 +64,7 @@ test("chapter entry renders the stage card and openingLine instead of the legacy
   assert.equal(result.html.includes("欢迎回来。外面下雨了吧？"), false);
 });
 
-test("chapter progress rejects short and repeated turns but accepts meaningful text", async () => {
+test("Lin chapter progress rejects repeats and does not treat text alone as a story event", async () => {
   const context = await createPrototype();
   const result = vm.runInContext(`
     (() => {
@@ -77,7 +77,7 @@ test("chapter progress rejects short and repeated turns but accepts meaningful t
     })()
   `, context);
   assert.equal(result.validTurns, 2);
-  assert.equal(result.goalMet, true);
+  assert.equal(result.goalMet, false);
 });
 
 test("AI.reply calls hosted /api/chat without apiKey and falls back to labeled demo when service is unavailable", async () => {

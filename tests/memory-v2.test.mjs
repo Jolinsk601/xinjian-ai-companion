@@ -6,6 +6,9 @@ import { join } from "node:path";
 import test from "node:test";
 
 const require = createRequire(import.meta.url);
+const { createSessionManager } = require("../server/src/session.js");
+const testSession = createSessionManager({ sessionSecret: "xinjian-test-session-secret" });
+const testCookie = id => `xinjian_session=${testSession.sign(id)}`;
 const { createStorage } = require("../server/src/storage.js");
 const { createAppServer } = require("../server/server.js");
 const {
@@ -349,7 +352,7 @@ test("async /api/chat memory extraction uses only user messages, skips crisis tu
   };
   const server = createAppServer({
     dataDir,
-    config: { port: 0, aiApiKey: "sk-v2-test-key", freeDailyRequestLimit: 10, memberDailyRequestLimit: 80 },
+    config: { port: 0, sessionSecret: "xinjian-test-session-secret", aiApiKey: "sk-v2-test-key", freeDailyRequestLimit: 10, memberDailyRequestLimit: 80 },
     fetchImpl
   });
   await new Promise((resolve, reject) => {
@@ -358,7 +361,7 @@ test("async /api/chat memory extraction uses only user messages, skips crisis tu
   });
   const baseUrl = `http://127.0.0.1:${server.address().port}`;
   try {
-    const headers = { "content-type": "application/json", "x-client-id": "client_v2_async" };
+    const headers = { "content-type": "application/json", "cookie": testCookie("client_v2_async") };
     const chatRes = await fetch(`${baseUrl}/api/chat`, {
       method: "POST",
       headers,
@@ -445,7 +448,7 @@ test("without an API key the chat endpoint degrades gracefully and rule-based me
   const dataDir = mkdtempSync(join(tmpdir(), "xinjian-v2-nokey-"));
   const server = createAppServer({
     dataDir,
-    config: { port: 0, aiApiKey: "", freeDailyRequestLimit: 10, memberDailyRequestLimit: 80 }
+    config: { port: 0, sessionSecret: "xinjian-test-session-secret", aiApiKey: "", freeDailyRequestLimit: 10, memberDailyRequestLimit: 80 }
   });
   await new Promise((resolve, reject) => {
     server.once("error", reject);
@@ -453,7 +456,7 @@ test("without an API key the chat endpoint degrades gracefully and rule-based me
   });
   const baseUrl = `http://127.0.0.1:${server.address().port}`;
   try {
-    const headers = { "content-type": "application/json", "x-client-id": "client_v2_nokey" };
+    const headers = { "content-type": "application/json", "cookie": testCookie("client_v2_nokey") };
     const chatRes = await fetch(`${baseUrl}/api/chat`, {
       method: "POST",
       headers,

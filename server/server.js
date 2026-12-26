@@ -1,4 +1,5 @@
 const fs = require("node:fs");
+const crypto = require("node:crypto");
 const http = require("node:http");
 const path = require("node:path");
 const { callProvider, rejectClientProvidedCredentials, resolveServerConnection } = require("./src/providers");
@@ -18,6 +19,7 @@ const {
 const { createAccessGate } = require("./src/access-gate");
 const { createMembershipStore } = require("./src/membership");
 const { createSessionManager } = require("./src/session");
+const { removeClientFromBackup } = require("./src/delete-backups");
 const { createRateLimiter } = require("./src/rate-limit");
 const { detectCrisis } = require("./src/safety");
 const {
@@ -286,7 +288,18 @@ function createAppServer(options = {}) {
     redemptionCodes: config.memberRedemptionCodes,
     memberDurationDays: config.memberDurationDays
   });
-  const sessionManager = createSessionManager(config, process.env);
+  const secretPath = storage.resolveFile("session-secret");
+  if (!config.sessionSecret && !process.env.SESSION_SECRET) {
+    try { fs.writeFileSync(secretPath, crypto.randomBytes(32).toString("hex"), { flag: "wx", mode: 0o600 }); }
+    catch (error) { if (error.code !== "EEXIST") throw error; }
+  }
+  const sessionManager = createSessionManager({
+    ...config, sessionSecret: config.sessionSecret || (!process.env.SESSION_SECRET ? fs.readFileSync(secretPath, "utf8").trim() : "")
+  }, process.env);
+  const revokedState = storage.readJsonSync("revoked-sessions.json", { hashes: [] });
+  const revoked = new Set(Array.isArray(revokedState.hashes) ? revokedState.hashes : []);
+  const deleting = new Set();
+  const sessionHash = id => crypto.createHmac("sha256", sessionManager.secret).update(id).digest("hex");
   const rateLimiter = createRateLimiter();
   const seedData = loadSeedData();
   const rateLimits = Object.assign({
@@ -296,13 +309,10 @@ function createAppServer(options = {}) {
     membershipRedeemPerMinute: 10
   }, config.rateLimits || {});
 
-  function requireClientId(request, response) {
-    const header = String(request.headers["x-client-id"] || "").trim();
-    const headerValid = /^[A-Za-z0-9_-]{8,80}$/.test(header);
-    const resolved = sessionManager.resolve(request, response, headerValid ? header : "");
-    const clientId = String(resolved.clientId || "").trim();
-    if (!/^[A-Za-z0-9_-]{8,80}$/.test(clientId)) {
-      throw Object.assign(new Error("客户端标识无效"), { status: 400, code: "invalid_client_id" });
+  function requireClientId(request) {
+    const clientId = sessionManager.resolve(request).clientId;
+    if (!clientId || !/^[A-Za-z0-9_-]{8,80}$/.test(clientId) || revoked.has(sessionHash(clientId)) || deleting.has(clientId)) {
+      throw Object.assign(new Error("请先建立安全会话"), { status: 401, code: "session_required" });
     }
     return clientId;
   }
@@ -494,6 +504,33 @@ function createAppServer(options = {}) {
         return sendJson(response, 401, { error: "access_code_required", message: "请先输入内测访问口令" });
       }
 
+      if (url.pathname === "/api/session") {
+        if (request.method !== "GET") return sendJson(response, 405, { error: "method_not_allowed" });
+        const existingId = sessionManager.resolve(request).clientId;
+        const clientId = sessionManager.issue(request, response, Boolean(existingId && revoked.has(sessionHash(existingId))));
+        return sendJson(response, 200, { ok: true, clientId });
+      }
+
+      if (url.pathname === "/api/account/data") {
+        if (request.method !== "DELETE") return sendJson(response, 405, { error: "method_not_allowed" });
+        const clientId = requireClientId(request);
+        deleting.add(clientId);
+        try {
+          await memoryQueue;
+          await storage.flush();
+          await memoryStore.deleteClient(clientId);
+          await usageStore.deleteClient(clientId);
+          await membershipStore.deleteClient(clientId);
+          await eventStore.deleteClient(clientId);
+          removeClientFromBackup(path.join(projectRoot, "backups"), clientId);
+          revoked.add(sessionHash(clientId));
+          await storage.replaceJsonAndBackup("revoked-sessions.json", { hashes: [...revoked] });
+          return sendJson(response, 200, { ok: true }, { "set-cookie": sessionManager.clearCookieHeader() });
+        } finally {
+          deleting.delete(clientId);
+        }
+      }
+
       if (url.pathname === "/api/config") {
         if (request.method !== "GET") return sendJson(response, 405, { error: "method_not_allowed" });
         return sendJson(response, 200, publicConfig(config));
@@ -652,6 +689,21 @@ function createAppServer(options = {}) {
         return sendJson(response, 405, { error: "method_not_allowed" });
       }
 
+      if (url.pathname === "/api/story") {
+        const clientId = requireClientId(request);
+        if (request.method === "GET") {
+          return sendJson(response, 200, { story: usageStore.getStory(clientId) });
+        }
+        if (request.method === "POST") {
+          const body = await readBody(request);
+          const chapterId = String(body.chapterId || "");
+          const choiceId = String(body.choiceId || "");
+          const result = await usageStore.selectStoryChoice(clientId, chapterId, choiceId);
+          return sendJson(response, 200, { ok: true, ...result });
+        }
+        return sendJson(response, 405, { error: "method_not_allowed" });
+      }
+
       if (url.pathname === "/api/chapter/completions") {
         if (request.method !== "GET") return sendJson(response, 405, { error: "method_not_allowed" });
         const clientId = requireClientId(request, response);
@@ -670,6 +722,12 @@ function createAppServer(options = {}) {
           config,
           customChapter && customChapter.goal ? customChapter.goal.keywords : null
         );
+        if (chapterId === "lin-1" || chapterId === "lin-2") {
+          const story = usageStore.getStory(clientId, chapterId);
+          evaluation.goalMet = story.completed;
+          evaluation.validTurns = story.decisions.length;
+          evaluation.eligible = evaluation.readMet && story.completed;
+        }
         const charId = SEED_CHAPTER_CHAR[chapterId] || (customChapter && customChapter.charId) || "";
         if (evaluation.eligible) {
           await usageStore.recordChapterCompletion(clientId, chapterId, evaluation, { charId });
@@ -756,7 +814,7 @@ function createAppServer(options = {}) {
         const completions = chapterId ? usageStore.getChapterCompletions(clientId) : {};
         const chapterCompleted = Boolean(chapterId && (
           (completions[chapterId] && completions[chapterId].eligible)
-          || (body.chapterState && (body.chapterState.goalMet || body.chapterState.eligible))
+
         ));
         const memoryState = /^[A-Za-z0-9_-]{1,80}$/.test(charId)
           ? memoryStore.getPromptMemoryState(clientId, charId)
@@ -771,6 +829,7 @@ function createAppServer(options = {}) {
           memoryState,
           seedData,
           now: Date.now(),
+          storyState: chapterId.startsWith("lin-") ? usageStore.getStory(clientId) : null,
           maxTokens: config.contextTokenBudget || 4000
         });
         const effectiveMessages = context.messages;

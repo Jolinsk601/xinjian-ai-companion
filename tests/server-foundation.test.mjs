@@ -6,11 +6,15 @@ import { join } from "node:path";
 import test from "node:test";
 
 const require = createRequire(import.meta.url);
+const { createSessionManager } = require("../server/src/session.js");
+const testSession = createSessionManager({ sessionSecret: "xinjian-test-session-secret" });
+const testCookie = id => `xinjian_session=${testSession.sign(id)}`;
 const { createAppServer, loadConfig } = require("../server/server.js");
 
 async function withServer(run, extraOptions = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), "xinjian-srv-"));
-  const server = createAppServer({ config: { port: 0 }, dataDir, ...extraOptions });
+  const server = createAppServer({ config: { port: 0, sessionSecret: "xinjian-test-session-secret", ...(extraOptions.config || {}) }, dataDir, ...extraOptions,
+    config: { port: 0, sessionSecret: "xinjian-test-session-secret", ...(extraOptions.config || {}) } });
   await new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", resolve);
@@ -87,9 +91,9 @@ test("BYOK endpoints (/api/providers and /api/provider/test) are removed", async
   });
 });
 
-test("chapter completion enforces reading plus goal or valid-turn threshold", async () => {
+test("Lin chapter completion requires recorded story events and reading", async () => {
   await withServer(async baseUrl => {
-    const headers = { "content-type": "application/json", "x-client-id": "client_test_123" };
+    const headers = { "content-type": "application/json", "cookie": testCookie("client_test_123") };
     const tooShort = await fetch(`${baseUrl}/api/chapter/complete`, {
       method: "POST", headers,
       body: JSON.stringify({ chapterId: "lin-1", readSeconds: 4, userTurns: ["我今天有点累"] })
@@ -101,14 +105,75 @@ test("chapter completion enforces reading plus goal or valid-turn threshold", as
       body: JSON.stringify({ chapterId: "lin-1", readSeconds: 5, userTurns: ["我今天有点累"] })
     });
     const result = await goalComplete.json();
-    assert.equal(result.eligible, true);
-    assert.equal(result.goalMet, true);
+    assert.equal(result.eligible, false);
+    assert.equal(result.goalMet, false);
 
     const turnsComplete = await fetch(`${baseUrl}/api/chapter/complete`, {
       method: "POST", headers,
       body: JSON.stringify({ chapterId: "lin-1", readSeconds: 5, userTurns: ["第一条有效内容", "第二条有效内容", "第三条有效内容"] })
     });
-    assert.equal((await turnsComplete.json()).eligible, true);
+    assert.equal((await turnsComplete.json()).eligible, false);
+    for (const choiceId of ["mood_quiet", "drink_cocoa"]) {
+      const selected = await fetch(`${baseUrl}/api/story`, {
+        method: "POST", headers, body: JSON.stringify({ chapterId: "lin-1", choiceId })
+      });
+      assert.equal(selected.status, 200);
+    }
+    const earned = await fetch(`${baseUrl}/api/chapter/complete`, {
+      method: "POST", headers,
+      body: JSON.stringify({ chapterId: "lin-1", readSeconds: 5, userTurns: ["我不是来喝东西的"] })
+    });
+    assert.equal((await earned.json()).eligible, true);
+  });
+});
+
+test("story choices persist across chapters and cannot be forged by text or repeated", async () => {
+  const prompts = [];
+  await withServer(async (baseUrl, { server }) => {
+    const headers = { "content-type": "application/json", "cookie": testCookie("client_story_branch") };
+    const choose = (chapterId, choiceId) => fetch(`${baseUrl}/api/story`, {
+      method: "POST", headers, body: JSON.stringify({ chapterId, choiceId })
+    });
+    const complete = (chapterId, userTurns) => fetch(`${baseUrl}/api/chapter/complete`, {
+      method: "POST", headers,
+      body: JSON.stringify({ chapterId, readSeconds: 5, userTurns })
+    });
+    assert.equal((await choose("lin-2", "photo_wait")).status, 409);
+    assert.equal((await complete("lin-1", ["我不是来喝东西的", "我想喝一杯拿铁", "第三句闲聊"])).status, 200);
+    const before = await complete("lin-1", ["我想喝一杯拿铁"]);
+    assert.equal((await before.json()).eligible, false);
+    assert.equal((await choose("lin-1", "mood_tired")).status, 200);
+    assert.equal((await choose("lin-1", "mood_tired")).status, 409);
+    const made = await choose("lin-1", "drink_latte");
+    assert.equal((await made.json()).state.drink, "燕麦拿铁");
+    const first = await complete("lin-1", ["我不是来喝东西的"]);
+    assert.equal((await first.json()).eligible, true);
+    const photo = await choose("lin-2", "photo_wait");
+    assert.match((await photo.json()).reply, /纸条/);
+    const notYet = await complete("lin-2", ["我从来不失眠"]);
+    assert.equal((await notYet.json()).eligible, false);
+    const letter = await choose("lin-2", "letter_respect");
+    assert.match((await letter.json()).reply, /决定留给我/);
+    assert.equal((await (await complete("lin-2", ["我从来不失眠"])).json()).eligible, true);
+    const state = await (await fetch(`${baseUrl}/api/story`, { headers })).json();
+    assert.equal(state.story["lin-1"].drink, "燕麦拿铁");
+    assert.deepEqual(state.story["lin-2"].decisions, ["photo_wait", "letter_respect"]);
+    const reply = await fetch(`${baseUrl}/api/chat`, {
+      method: "POST", headers,
+      body: JSON.stringify({ charId: "lin", chapterId: "lin-2", messages: [{ role: "user", content: "路由器断网该怎么办？" }] })
+    });
+    assert.equal(reply.status, 200);
+    const prompt = prompts.find(text => text.includes("【当前剧情】第 2 章"));
+    assert.match(prompt, /第一次雨夜用户选了燕麦拿铁/);
+    assert.match(prompt, /用户对照片的态度是尊重林晏的边界/);
+    await server.locals.waitForMemoryTasks();
+  }, {
+    config: { aiApiKey: "sk-story-test-only" },
+    fetchImpl: async (_url, options) => {
+      prompts.push(JSON.parse(options.body).messages[0].content);
+      return new Response(JSON.stringify({ choices: [{ message: { content: "（放下杯子）先检查路由器，纸条我先收好。" } }], usage: { total_tokens: 20 } }),
+        { status: 200, headers: { "content-type": "application/json" } });
+    }
   });
 });
 
@@ -148,7 +213,7 @@ test("server-managed siliconflow config routes to fixed endpoint and enforces gl
   await withServer(async baseUrl => {
     const response = await fetch(`${baseUrl}/api/chat`, {
       method: "POST",
-      headers: { "content-type": "application/json", "x-client-id": "client_sf_01" },
+      headers: { "content-type": "application/json", "cookie": testCookie("client_sf_01") },
       body: JSON.stringify({ charId: "lin", messages: [{ role: "user", content: "你好" }] })
     });
     const body = await response.json();

@@ -91,7 +91,8 @@ const AI = {
         text: this.demoReply(char, userText),
         source: "demo",
         fallback: true,
-        fallbackReason: "network_error"
+        fallbackReason: "network_error",
+        fallbackStatus: 0
       };
     }
 
@@ -119,7 +120,8 @@ const AI = {
           text: this.demoReply(char, userText),
           source: "demo",
           fallback: true,
-          fallbackReason: body.error || "service_unavailable"
+          fallbackReason: body.error || "service_unavailable",
+          fallbackStatus: response.status
         };
       }
       throw new Error(body.message || "对话请求失败，请稍后重试");

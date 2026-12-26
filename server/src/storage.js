@@ -193,6 +193,24 @@ function createStorage(options = {}) {
     });
   }
 
+  function replaceJsonAndBackup(name, data) {
+    const filePath = resolveFile(name);
+    const payload = `${JSON.stringify(data, null, 2)}\n`;
+    return enqueue(async () => {
+      await writeAtomicRaw(filePath, payload);
+      await writeAtomicRaw(`${filePath}.bak`, payload);
+    });
+  }
+
+  function replaceJsonlAndBackup(name, records) {
+    const filePath = resolveFile(name);
+    const payload = records.map(item => JSON.stringify(item)).join("\n") + (records.length ? "\n" : "");
+    return enqueue(async () => {
+      await writeAtomicRaw(filePath, payload);
+      await writeAtomicRaw(`${filePath}.bak`, payload);
+    });
+  }
+
   function flush() {
     return writeQueue;
   }
@@ -208,6 +226,8 @@ function createStorage(options = {}) {
     writeJsonSync,
     readJsonlSync,
     appendJsonl,
+    replaceJsonAndBackup,
+    replaceJsonlAndBackup,
     flush
   };
 }

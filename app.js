@@ -3,7 +3,7 @@ const $ = s => document.querySelector(s);
 
 const CLIENT_REPORTABLE_EVENTS = new Set([
   "visit", "age_confirm", "character_view", "chapter_read_start", "chapter_read_met",
-  "chat_enter", "fallback_demo_turn", "quota_to_member_click", "unlock", "chapter_unlock",
+  "chat_enter", "fallback_demo_turn", "message_source", "quota_to_member_click", "unlock", "chapter_unlock",
   "support", "creator_support", "subscribe", "unsubscribe", "recharge",
   "crisis_shown", "time_reminder",
   "creator_publish_character", "creator_publish_chapter"
@@ -135,6 +135,10 @@ const App = {
     if (!text.trim() || this._busy) return;
     this._busy = true;
     Store.addMessage(charId, "user", text);
+    if (Store.state.currentChapter[charId] && /(?:只想|不想|不愿|别再|不要).{0,14}(?:聊剧情|聊这章|聊心情|喝东西|选饮品|继续剧情)|(?:自由聊天|换个话题)/.test(text)) {
+      Store.state.storyRefusals[charId] = true;
+      Store.save();
+    }
     const pendingChapterId = Store.state.currentChapter[charId] || "";
     if (pendingChapterId) Store.setChatSuggestionsPending(charId, pendingChapterId);
 
@@ -164,10 +168,15 @@ const App = {
         ? (r.usage.total_tokens ?? ((r.usage.prompt_tokens || 0) + (r.usage.completion_tokens || 0)))
         : 0;
       Store.track("message", { charId, source: r.source, model: r.model || "demo", tokens, fallback: Boolean(r.fallback) });
-      if (r.fallback) Store.track("fallback_demo_turn", { charId });
+      Store.track("message_source", {
+        charId, chapterId, source: r.source, model: r.model || "demo",
+        fallback: Boolean(r.fallback), status: r.fallbackStatus || (r.fallback ? 0 : 200),
+        errorCode: r.fallback ? r.fallbackReason : ""
+      });
+      if (r.fallback) Store.track("fallback_demo_turn", { charId, chapterId, source: r.fallbackReason || "unknown" });
       // 服务端在回复后异步抽取记忆；稍后刷新本地展示，不阻塞首字/回复。
       setTimeout(() => { this.refreshCharMemories(charId).catch(() => {}); }, 600);
-      if (chapter) {
+      if (chapter && !r.fallback) {
         Store.recordChapterTurn(chapter, text);
         await this.verifyChapter(chapter);
       }
@@ -379,6 +388,40 @@ const App = {
       </form>`);
   },
 
+  async syncStory() {
+    try {
+      const response = await fetch("/api/story", { cache: "no-store" });
+      if (response.ok) {
+        Store.state.story = (await response.json()).story || {};
+        Store.save();
+      }
+    } catch (error) { /* Keep offline local display. */ }
+  },
+
+  async chooseStory(chapterId, choiceId) {
+    if (this._busy) return;
+    const chapter = Store.chapter(chapterId);
+    if (!chapter || Store.state.currentChapter[chapter.charId] !== chapterId) return;
+    this._busy = true;
+    try {
+      const response = await fetch("/api/story", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ chapterId, choiceId })
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.message || "剧情选择失败");
+      const option = Store.state.story[chapterId]?.options.find(item => item.id === choiceId);
+      Store.addMessage(chapter.charId, "user", option?.label || "我做了一个选择");
+      Store.addMessage(chapter.charId, "story", result.reply);
+      Store.state.story[chapterId] = result.state;
+      if (Store.state.storyRefusals[chapter.charId]) delete Store.state.storyRefusals[chapter.charId];
+      Store.recordChapterTurn(chapter, option?.label || choiceId);
+      await this.verifyChapter(chapter);
+      this.route();
+    } catch (error) { this.toast(error.message); }
+    finally { this._busy = false; }
+  },
+
   async syncChapterCompletions() {
     try {
       const response = await fetch("/api/chapter/completions", {
@@ -421,7 +464,7 @@ const App = {
     if (previous && !Store.state.completed[previous.id]) {
       const progress = Store.progress(previous.id);
       this.modal(`<h3>请先完成上一章互动</h3>
-        <p class="soft">第 ${previous.no} 章还未达到解锁条件：阅读至少 ${RuntimeConfig.values.minReadSeconds} 秒，并完成章节目标或 ${RuntimeConfig.values.minValidTurns} 轮有效对话。</p>
+        <p class="soft">第 ${previous.no} 章还未达到解锁条件：阅读至少 ${RuntimeConfig.values.minReadSeconds} 秒，并完成${previous.id === "lin-1" || previous.id === "lin-2" ? "实际剧情选择与事件" : `章节目标或 ${RuntimeConfig.values.minValidTurns} 轮有效对话`}。</p>
         <div class="pill-note">当前：阅读 ${progress.readSeconds} 秒 · 有效对话 ${progress.validTurns} 轮${progress.goalMet ? " · 目标已达成" : ""}</div>
         <div class="row" style="margin-top:16px"><a class="btn" href="#/chapter/${previous.id}" data-act="close">继续上一章</a><button class="btn ghost" data-act="close">稍后再说</button></div>`);
       return;
@@ -456,7 +499,7 @@ const App = {
 
   // ---------- 事件委托 ----------
   bind() {
-    document.addEventListener("click", e => {
+    document.addEventListener("click", async e => {
       const el = e.target.closest("[data-act]");
       if (!el || el.tagName === "FORM") return;
       const act = el.dataset.act, id = el.dataset.id;
@@ -467,6 +510,16 @@ const App = {
           break;
         case "open-chapter": this.openChapter(id); break;
         case "force-unlock-prompt": this.openChapter(id, true); break;
+        case "story-choice": this.chooseStory(id, el.dataset.choice); break;
+        case "free-chat": {
+          Store.state.currentChapter[id] = "";
+          delete Store.state.storyRefusals[id];
+          Store.save(); this.route(); break;
+        }
+        case "keep-story": {
+          delete Store.state.storyRefusals[id];
+          Store.save(); this.route(); break;
+        }
         case "suggest-reply": {
           if (id && el.dataset.text) this.send(id, el.dataset.text);
           break;
@@ -530,7 +583,17 @@ const App = {
           a.href = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
           a.download = "与" + c.name + "的聊天记录.txt"; a.click(); break;
         }
-        case "reset": if (confirm("确定清空所有本地数据吗？此操作不能撤销。")) { Store.reset(); location.hash = "#/"; this.route(); } break;
+        case "reset": {
+          if (!confirm("确定删除本机及服务端的体验数据吗？此操作不能撤销。")) break;
+          try {
+            const response = await fetch("/api/account/data", { method: "DELETE" });
+            if (!response.ok) throw new Error("服务端删除未完成");
+            Store.reset();
+            location.hash = "#/";
+            location.reload();
+          } catch (error) { this.toast("删除失败，请检查网络并重试；本机数据尚未清空"); }
+          break;
+        }
         case "logout-access": {
           fetch("/api/auth/logout", { method: "POST" }).finally(() => { location.reload(); });
           break;
@@ -697,6 +760,24 @@ const App = {
 
   async start() {
     Store.load();
+    try {
+      const response = await fetch("/api/session", { cache: "no-store" });
+      if (!response.ok) throw new Error("会话服务暂不可用");
+      const session = await response.json();
+      if (!session.clientId) throw new Error("未获取到会话");
+      if (Store.state.clientId !== session.clientId) {
+        const previousId = Store.state.clientId;
+        if (localStorage.getItem("xinjian_mvp_v1")) {
+          localStorage.setItem("xinjian_unclaimed_" + previousId, localStorage.getItem("xinjian_mvp_v1"));
+        }
+        Store.state = Store.defaults();
+        Store.state.clientId = session.clientId;
+      }
+      Store.save();
+    } catch (error) {
+      $("#view").textContent = "无法建立安全会话，请检查网络后刷新页面。";
+      return;
+    }
     Store.reporter = entry => this.postEvent(entry);
     this.postEvent({ type: "visit", ts: Date.now() });
     this.bind();
@@ -704,6 +785,7 @@ const App = {
       RuntimeConfig.load(),
       this.syncAllCustomChapters(),
       this.syncChapterCompletions(),
+      this.syncStory(),
       this.syncAllMemories(),
       this.syncMembership()
     ]);

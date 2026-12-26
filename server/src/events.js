@@ -175,6 +175,10 @@ function createEventStore(storage) {
       }
       return normalized;
     },
+    async deleteClient(clientId) {
+      const retained = storage.readJsonlSync(EVENTS_FILE).filter(event => event.clientId !== clientId);
+      await storage.replaceJsonlAndBackup(EVENTS_FILE, retained);
+    },
     readAll() {
       return storage.readJsonlSync(EVENTS_FILE);
     },
@@ -198,6 +202,7 @@ const CLIENT_EVENT_TYPES = new Set([
   "chat_enter",
   "demo_chat_turn",
   "fallback_demo_turn",
+  "message_source",
   "quota_to_member_click",
   "chapter_unlock",
   "creator_support",

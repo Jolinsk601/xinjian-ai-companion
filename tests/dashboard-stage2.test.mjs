@@ -6,6 +6,9 @@ import { join } from "node:path";
 import test from "node:test";
 
 const require = createRequire(import.meta.url);
+const { createSessionManager } = require("../server/src/session.js");
+const testSession = createSessionManager({ sessionSecret: "xinjian-test-session-secret" });
+const testCookie = id => `xinjian_session=${testSession.sign(id)}`;
 const { createAppServer } = require("../server/server.js");
 const { buildDashboard } = require("../server/src/dashboard.js");
 
@@ -13,7 +16,7 @@ async function withDashboardServer(run, extra = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), "xinjian-dash-"));
   const server = createAppServer({
     dataDir,
-    config: { port: 0, aiApiKey: "sk-server-dash-key", freeDailyRequestLimit: 1, memberDailyRequestLimit: 5,  ...(extra.config || {}) },
+    config: { port: 0, sessionSecret: "xinjian-test-session-secret", aiApiKey: "sk-server-dash-key", freeDailyRequestLimit: 1, memberDailyRequestLimit: 5,  ...(extra.config || {}) },
     fetchImpl: extra.fetchImpl
   });
   await new Promise((resolve, reject) => {
@@ -56,7 +59,7 @@ test("dashboard endpoint enforces admin passcode and never leaks adminAccessCode
 
 test("POST /api/events rejects server-only types and strips sensitive fields", async () => {
   await withDashboardServer(async (baseUrl, { dataDir }) => {
-    const headers = { "content-type": "application/json", "x-client-id": "client_sec_0001" };
+    const headers = { "content-type": "application/json", "cookie": testCookie("client_sec_0001") };
 
     const spoofAttempt = await fetch(`${baseUrl}/api/events`, {
       method: "POST",
@@ -95,7 +98,7 @@ test("dashboard computes all 14 core metrics and valid-only creator earnings wit
   await withDashboardServer(async (baseUrl, { dataDir }) => {
     const postClientEvents = (clientId, events) => fetch(`${baseUrl}/api/events`, {
       method: "POST",
-      headers: { "content-type": "application/json", "x-client-id": clientId },
+      headers: { "content-type": "application/json", "cookie": testCookie(clientId) },
       body: JSON.stringify({ events })
     });
 
@@ -112,7 +115,7 @@ test("dashboard computes all 14 core metrics and valid-only creator earnings wit
     ]);
     await fetch(`${baseUrl}/api/chat`, {
       method: "POST",
-      headers: { "content-type": "application/json", "x-client-id": "client_u1_full" },
+      headers: { "content-type": "application/json", "cookie": testCookie("client_u1_full") },
       body: JSON.stringify({
         charId: "lin",
         messages: [{ role: "user", content: "我想喝一杯燕麦拿铁" }]
@@ -121,12 +124,20 @@ test("dashboard computes all 14 core metrics and valid-only creator earnings wit
     // User 1 hits free daily limit (1), then subscribes -> counts toward quotaToMemberUsers
     await fetch(`${baseUrl}/api/chat`, {
       method: "POST",
-      headers: { "content-type": "application/json", "x-client-id": "client_u1_full" },
+      headers: { "content-type": "application/json", "cookie": testCookie("client_u1_full") },
       body: JSON.stringify({ charId: "lin", messages: [{ role: "user", content: "再来一句" }] })
     });
+    for (const choiceId of ["mood_tired", "drink_latte"]) {
+      const choice = await fetch(`${baseUrl}/api/story`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "cookie": testCookie("client_u1_full") },
+        body: JSON.stringify({ chapterId: "lin-1", choiceId })
+      });
+      assert.equal(choice.status, 200);
+    }
     await fetch(`${baseUrl}/api/chapter/complete`, {
       method: "POST",
-      headers: { "content-type": "application/json", "x-client-id": "client_u1_full" },
+      headers: { "content-type": "application/json", "cookie": testCookie("client_u1_full") },
       body: JSON.stringify({ chapterId: "lin-1", readSeconds: 46, userTurns: ["我想喝一杯燕麦拿铁"] })
     });
     await postClientEvents("client_u1_full", [
@@ -145,12 +156,12 @@ test("dashboard computes all 14 core metrics and valid-only creator earnings wit
     // User 1 hits free daily limit (1), then subscribes -> counts toward quotaToMemberUsers
     await fetch(`${baseUrl}/api/chat`, {
       method: "POST",
-      headers: { "content-type": "application/json", "x-client-id": "client_u1_full" },
+      headers: { "content-type": "application/json", "cookie": testCookie("client_u1_full") },
       body: JSON.stringify({ charId: "lin", messages: [{ role: "user", content: "再来一句" }] })
     });
     await fetch(`${baseUrl}/api/chapter/complete`, {
       method: "POST",
-      headers: { "content-type": "application/json", "x-client-id": "client_u2_turns" },
+      headers: { "content-type": "application/json", "cookie": testCookie("client_u2_turns") },
       body: JSON.stringify({
         chapterId: "xia-1",
         readSeconds: 45,
