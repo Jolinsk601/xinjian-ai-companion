@@ -10,6 +10,8 @@ const { createSessionManager } = require("../server/src/session.js");
 const testSession = createSessionManager({ sessionSecret: "xinjian-test-session-secret" });
 const testCookie = id => `xinjian_session=${testSession.sign(id)}`;
 const { assertSafeExposure, createAppServer } = require("../server/server.js");
+const { createStorage } = require("../server/src/storage.js");
+const { createEventStore } = require("../server/src/events.js");
 
 async function startServer(extra = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), "xinjian-security-"));
@@ -208,6 +210,17 @@ test("signed session cookie binds clientId and server-issued membership codes co
     assert.equal(chatRes.status, 200);
     assert.equal(chatBody.quota.limit, 80);
     assert.equal(chatBody.quota.isMember, true);
+    const deleted = await fetch(`${srv.baseUrl}/api/account/data`, {
+      method: "DELETE", headers: { cookie: testCookie("client_member_new") }
+    });
+    assert.equal(deleted.status, 200);
+    const spent = await fetch(`${srv.baseUrl}/api/membership/redeem`, {
+      method: "POST", headers: bHeaders,
+      body: JSON.stringify({ code: "BETA-MEMBER-2026" })
+    });
+    assert.equal(spent.status, 409);
+    assert.doesNotMatch(readFileSync(join(srv.dataDir, "membership.json"), "utf8"), /client_member_new/);
+
   } finally {
     await srv.close();
     srv.cleanup();
@@ -423,5 +436,53 @@ test("a forged client ID cannot claim data; deletion removes server records and 
   } finally {
     await srv.close();
     srv.cleanup();
+  }
+});
+
+test("deleting one client's events preserves another client's queued append", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "xinjian-event-delete-"));
+  try {
+    const storage = createStorage({ dataDir });
+    const events = createEventStore(storage);
+    const append = events.record({ type: "visit", clientId: "other_client" });
+    const deletion = events.deleteClient("deleted_client");
+    await Promise.all([append, deletion]);
+    assert.equal(events.readAll().filter(event => event.clientId === "other_client").length, 1);
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("a pending model reply cannot restore data after account deletion", async () => {
+  let entered;
+  let release;
+  const called = new Promise(resolve => { entered = resolve; });
+  const waiting = new Promise(resolve => { release = resolve; });
+  const srv = await startServer({
+    fetchImpl: async (...args) => {
+      entered();
+      await waiting;
+      return okProvider()(...args);
+    }
+  });
+  try {
+    const clientId = "client_pending_delete";
+    const headers = { "content-type": "application/json", cookie: testCookie(clientId) };
+    const pending = fetch(`${srv.baseUrl}/api/chat`, {
+      method: "POST", headers,
+      body: JSON.stringify({ charId: "lin", chapterId: "lin-1", messages: [{ role: "user", content: "我想喝热可可" }] })
+    });
+    await called;
+    const deleted = await fetch(`${srv.baseUrl}/api/account/data`, { method: "DELETE", headers });
+    assert.equal(deleted.status, 200);
+    release();
+    assert.equal((await pending).status, 401);
+    await srv.server.locals.waitForMemoryTasks();
+    const memory = readFileSync(join(srv.dataDir, "memories.json"), "utf8");
+    const events = readFileSync(join(srv.dataDir, "events.jsonl"), "utf8");
+    assert.doesNotMatch(memory + events, /client_pending_delete/);
+  } finally {
+    release();
+    await srv.close(); srv.cleanup();
   }
 });

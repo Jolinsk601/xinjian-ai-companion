@@ -176,7 +176,7 @@ const App = {
       if (r.fallback) Store.track("fallback_demo_turn", { charId, chapterId, source: r.fallbackReason || "unknown" });
       // 服务端在回复后异步抽取记忆；稍后刷新本地展示，不阻塞首字/回复。
       setTimeout(() => { this.refreshCharMemories(charId).catch(() => {}); }, 600);
-      if (chapter && !r.fallback) {
+      if (chapter && (!r.fallback || (chapter.id !== "lin-1" && chapter.id !== "lin-2"))) {
         Store.recordChapterTurn(chapter, text);
         await this.verifyChapter(chapter);
       }
