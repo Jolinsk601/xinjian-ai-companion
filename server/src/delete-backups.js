@@ -28,7 +28,7 @@ function removeClientFromBackup(root, clientId) {
         }
         if (data.redeemedCodes) {
           for (const [code, claim] of Object.entries(data.redeemedCodes)) {
-            if (claim.clientId === clientId) delete data.redeemedCodes[code];
+            if (claim.clientId === clientId) data.redeemedCodes[code] = { redeemedAt: claim.redeemedAt };
           }
         }
         data = `${JSON.stringify(data, null, 2)}\n`;

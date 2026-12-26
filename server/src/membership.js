@@ -91,7 +91,7 @@ function createMembershipStore(storage, options = {}) {
   async function deleteClient(clientId) {
     delete state.byClient[clientId];
     for (const [code, claim] of Object.entries(state.redeemedCodes)) {
-      if (claim.clientId === clientId) delete state.redeemedCodes[code];
+      if (claim.clientId === clientId) state.redeemedCodes[code] = { redeemedAt: claim.redeemedAt };
     }
     await storage.replaceJsonAndBackup(MEMBERSHIP_FILE, state);
   }
