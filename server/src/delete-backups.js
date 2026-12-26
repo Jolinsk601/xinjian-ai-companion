@@ -23,8 +23,14 @@ function removeClientFromBackup(root, clientId) {
         if (data.byClient) delete data.byClient[clientId];
         if (data.chapterCompletions) delete data.chapterCompletions[clientId];
         if (data.story) delete data.story[clientId];
+        if (data.betaWallets) delete data.betaWallets[clientId];
         if (data.dailyRequests) {
-          for (const bucket of Object.values(data.dailyRequests)) delete bucket[clientId];
+          data.deletedRequestTotals = data.deletedRequestTotals || {};
+          for (const [day, bucket] of Object.entries(data.dailyRequests)) {
+            const used = Number(bucket[clientId]) || 0;
+            if (used > 0) data.deletedRequestTotals[day] = (Number(data.deletedRequestTotals[day]) || 0) + used;
+            delete bucket[clientId];
+          }
         }
         if (data.redeemedCodes) {
           for (const [code, claim] of Object.entries(data.redeemedCodes)) {

@@ -11,7 +11,9 @@ function defaultUsageState() {
     updatedAt: 0,
     dailyRequests: {},
     chapterCompletions: {},
-    story: {}
+    story: {},
+    betaWallets: {},
+    deletedRequestTotals: {}
   };
 }
 
@@ -88,6 +90,8 @@ function createUsageStore(storage, options = {}) {
   const usage = Object.assign(defaultUsageState(), storage.readJsonSync(USAGE_FILE, defaultUsageState()));
   usage.dailyRequests = usage.dailyRequests && typeof usage.dailyRequests === "object" ? usage.dailyRequests : {};
   usage.chapterCompletions = usage.chapterCompletions && typeof usage.chapterCompletions === "object" ? usage.chapterCompletions : {};
+  usage.betaWallets = usage.betaWallets && typeof usage.betaWallets === "object" ? usage.betaWallets : {};
+  usage.deletedRequestTotals = usage.deletedRequestTotals && typeof usage.deletedRequestTotals === "object" ? usage.deletedRequestTotals : {};
 
   const customChapters = Object.assign(
     defaultCustomChaptersState(),
@@ -97,15 +101,46 @@ function createUsageStore(storage, options = {}) {
 
   function getStory(clientId, chapterId) {
     const state = usage.story && usage.story[clientId] || {};
-    return chapterId ? storyView(chapterId, state) : {
+    const chapterTwo = storyView("lin-2", state);
+    const visibleTwo = storyEntitlement(clientId).unlocked ? chapterTwo : { ...chapterTwo, options: [] };
+    return chapterId ? (chapterId === "lin-2" ? visibleTwo : storyView(chapterId, state)) : {
       "lin-1": storyView("lin-1", state),
-      "lin-2": storyView("lin-2", state)
+      "lin-2": visibleTwo
     };
+  }
+
+  function storyEntitlement(clientId) {
+    const wallet = usage.betaWallets[clientId];
+    return { coins: wallet ? wallet.coins : 100, unlocked: Boolean(wallet && wallet.unlockedLin2) };
+  }
+
+  async function unlockStoryChapter(clientId, chapterId) {
+    if (chapterId !== "lin-2") {
+      throw Object.assign(new Error("不支持此章节解锁"), { status: 400, code: "invalid_story_unlock" });
+    }
+    const completions = getChapterCompletions(clientId);
+    if (!completions["lin-1"]?.eligible) {
+      throw Object.assign(new Error("请先完成上一章"), { status: 409, code: "previous_story_required" });
+    }
+    const wallet = storyEntitlement(clientId);
+    if (wallet.unlocked) return wallet;
+    if (wallet.coins < 30) {
+      throw Object.assign(new Error("体验金币不足"), { status: 409, code: "insufficient_beta_coins" });
+    }
+    usage.betaWallets[clientId] = { coins: wallet.coins - 30, unlockedLin2: true };
+    await storage.writeJsonAtomic(USAGE_FILE, usage);
+    return storyEntitlement(clientId);
   }
 
   async function selectStoryChoice(clientId, chapterId, choiceId) {
     usage.story = usage.story || {};
     const state = usage.story[clientId] || {};
+    if (chapterId === "lin-2" && !getChapterCompletions(clientId)["lin-1"]?.eligible) {
+      throw Object.assign(new Error("请先完成上一章"), { status: 409, code: "previous_story_required" });
+    }
+    if (chapterId === "lin-2" && !storyEntitlement(clientId).unlocked) {
+      throw Object.assign(new Error("请先解锁第二章"), { status: 403, code: "story_chapter_locked" });
+    }
     const result = chooseStory(state, chapterId, choiceId);
     usage.story[clientId] = { ...state, [chapterId]: result.chapter };
     await storage.writeJsonAtomic(USAGE_FILE, usage);
@@ -118,8 +153,9 @@ function createUsageStore(storage, options = {}) {
 
   function getGlobalDailyUsed(day = shanghaiDay()) {
     const dayBucket = usage.dailyRequests[day];
-    if (!dayBucket || typeof dayBucket !== "object") return 0;
-    return Object.values(dayBucket).reduce((sum, count) => sum + (Number(count) || 0), 0);
+    return (dayBucket && typeof dayBucket === "object"
+      ? Object.values(dayBucket).reduce((sum, count) => sum + (Number(count) || 0), 0) : 0)
+      + (Number(usage.deletedRequestTotals[day]) || 0);
   }
 
   async function consumeDailyQuota(clientId, limit, globalLimit = Infinity, day = shanghaiDay()) {
@@ -213,10 +249,14 @@ function createUsageStore(storage, options = {}) {
 
   async function deleteClient(clientId) {
     for (const day of Object.keys(usage.dailyRequests)) {
+      const used = Number(usage.dailyRequests[day][clientId]) || 0;
+      if (used > 0) usage.deletedRequestTotals[day] = (Number(usage.deletedRequestTotals[day]) || 0) + used;
       delete usage.dailyRequests[day][clientId];
       if (!Object.keys(usage.dailyRequests[day]).length) delete usage.dailyRequests[day];
     }
+    pruneOldDailyRequests(usage.deletedRequestTotals);
     delete usage.chapterCompletions[clientId];
+    delete usage.betaWallets[clientId];
     if (usage.story) delete usage.story[clientId];
     delete customChapters.byClient[clientId];
     await storage.replaceJsonAndBackup(USAGE_FILE, usage);
@@ -225,6 +265,8 @@ function createUsageStore(storage, options = {}) {
 
   return {
     deleteClient,
+    storyEntitlement,
+    unlockStoryChapter,
     getStory,
     selectStoryChoice,
     getDailyUsed,

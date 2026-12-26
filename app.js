@@ -392,7 +392,9 @@ const App = {
     try {
       const response = await fetch("/api/story", { cache: "no-store" });
       if (response.ok) {
-        Store.state.story = (await response.json()).story || {};
+        const body = await response.json();
+        Store.state.story = body.story || {};
+        Store.state.storyEntitlement = body.entitlement || null;
         Store.save();
       }
     } catch (error) { /* Keep offline local display. */ }
@@ -470,14 +472,17 @@ const App = {
       return;
     }
     if (Store.isUnlocked(ch)) { location.hash = "#/chapter/" + id; return; }
-    const enough = Store.state.coins >= ch.price;
+    const balance = id === "lin-2" ? Store.state.storyEntitlement?.coins ?? 0 : Store.state.coins;
+    const enough = balance >= ch.price;
     this.modal(`
       <h3>解锁第 ${ch.no} 章 ·《${esc(ch.title)}》</h3>
-      <p class="soft">需要 🪙 ${ch.price}，当前余额 🪙 ${Store.state.coins}。其中 ${Math.round(SEED.pricing.split.chapter * 100)}% 归创作者。</p>
+      <p class="soft">需要 🪙 ${ch.price}，${id === "lin-2" ? "本章服务端体验金币" : "当前余额"} 🪙 ${balance}。其中 ${Math.round(SEED.pricing.split.chapter * 100)}% 归创作者。</p>
+      ${id === "lin-2" ? '<p class="muted">本章使用服务端赠送的内测币；本地模拟充值不计入。</p>' : ""}
       <div class="row" style="margin-top:16px">
         <button class="btn ghost" data-act="close">再想想</button>
         ${enough ? `<button class="btn" data-act="confirm-unlock" data-id="${id}">确认解锁</button>`
-                 : `<a class="btn" href="#/wallet" data-act="close">金币不足，去充值</a>`}
+                 : id === "lin-2" ? `<button class="btn ghost" disabled>体验金币不足</button>`
+                   : `<a class="btn" href="#/wallet" data-act="close">金币不足，去充值</a>`}
       </div>`);
   },
 
@@ -531,7 +536,21 @@ const App = {
           break;
         }
         case "confirm-unlock": {
-          if (Store.unlock(Store.chapter(id))) { this.closeModal(); this.toast("解锁成功"); location.hash = "#/chapter/" + id; }
+          if (id === "lin-2") {
+            try {
+              const response = await fetch("/api/story/unlock", {
+                method: "POST", headers: { "content-type": "application/json" },
+                body: JSON.stringify({ chapterId: id })
+              });
+              const body = await response.json();
+              if (!response.ok) throw new Error(body.message || "解锁失败");
+              Store.state.storyEntitlement = { coins: body.coins, unlocked: body.unlocked };
+              Store.save();
+              this.closeModal(); this.toast("解锁成功"); location.hash = "#/chapter/" + id;
+            } catch (error) { this.toast(error.message); }
+          } else if (Store.unlock(Store.chapter(id))) {
+            this.closeModal(); this.toast("解锁成功"); location.hash = "#/chapter/" + id;
+          }
           break;
         }
         case "finish-chapter": {

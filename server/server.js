@@ -692,10 +692,18 @@ function createAppServer(options = {}) {
         return sendJson(response, 405, { error: "method_not_allowed" });
       }
 
+      if (url.pathname === "/api/story/unlock") {
+        if (request.method !== "POST") return sendJson(response, 405, { error: "method_not_allowed" });
+        const clientId = requireClientId(request);
+        const body = await readBody(request);
+        const entitlement = await usageStore.unlockStoryChapter(clientId, String(body.chapterId || ""));
+        return sendJson(response, 200, { ok: true, ...entitlement });
+      }
+
       if (url.pathname === "/api/story") {
         const clientId = requireClientId(request);
         if (request.method === "GET") {
-          return sendJson(response, 200, { story: usageStore.getStory(clientId) });
+          return sendJson(response, 200, { story: usageStore.getStory(clientId), entitlement: usageStore.storyEntitlement(clientId) });
         }
         if (request.method === "POST") {
           const body = await readBody(request);
@@ -759,6 +767,9 @@ function createAppServer(options = {}) {
         const messages = validateMessages(body.messages);
         const charId = String(body && body.charId || "").trim().slice(0, 80);
         const chapterId = String(body && body.chapterId || "").trim().slice(0, 80);
+        if (chapterId === "lin-2" && !usageStore.storyEntitlement(clientId).unlocked) {
+          throw Object.assign(new Error("请先解锁第二章"), { status: 403, code: "story_chapter_locked" });
+        }
         const isMember = membershipStore.isMember(clientId);
 
         const userMessages = messages.filter(message => message.role === "user");

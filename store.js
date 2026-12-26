@@ -15,6 +15,7 @@ const Store = {
       completed: {},         // chapterId: true
       chapterProgress: {},   // chapterId: reading and interaction validation
       story: {},             // authoritative scene choices from server
+      storyEntitlement: null,
       storyRefusals: {},
       supports: {},          // creatorId: until timestamp
       chats: {},             // charId: [{role, text, ts}]
@@ -181,7 +182,7 @@ const Store = {
     this.state.coins -= coins; this.save(); return true;
   },
 
-  isUnlocked(ch) { return ch.price === 0 || !!this.state.unlocked[ch.id]; },
+  isUnlocked(ch) { return ch.id === "lin-2" ? Boolean(this.state.storyEntitlement?.unlocked) : ch.price === 0 || !!this.state.unlocked[ch.id]; },
 
   unlock(ch) {
     if (this.isUnlocked(ch)) return true;

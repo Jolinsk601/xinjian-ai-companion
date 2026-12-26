@@ -90,6 +90,17 @@ test("server prompt injects scene/storyRecap/hook/goal for the current chapter w
   const baseUrl = `http://127.0.0.1:${server.address().port}`;
   try {
     const headers = { "content-type": "application/json", "cookie": testCookie("client_theater_prompt") };
+    for (const choiceId of ["mood_quiet", "drink_cocoa"]) {
+      assert.equal((await fetch(`${baseUrl}/api/story`, {
+        method: "POST", headers, body: JSON.stringify({ chapterId: "lin-1", choiceId })
+      })).status, 200);
+    }
+    assert.equal((await fetch(`${baseUrl}/api/chapter/complete`, {
+      method: "POST", headers, body: JSON.stringify({ chapterId: "lin-1", readSeconds: 5 })
+    })).status, 200);
+    assert.equal((await fetch(`${baseUrl}/api/story/unlock`, {
+      method: "POST", headers, body: JSON.stringify({ chapterId: "lin-2" })
+    })).status, 200);
     const history = [];
     for (let i = 1; i <= 10; i += 1) {
       history.push({ role: "user", content: `第${i}轮：今天工作有点累，想找人说说话` });
@@ -269,6 +280,17 @@ test("chat API returns dynamic suggestions from a single model call, strips the 
   const baseUrl = `http://127.0.0.1:${server.address().port}`;
   try {
     const headers = { "content-type": "application/json", "cookie": testCookie("client_suggestions_test") };
+    for (const choiceId of ["mood_quiet", "drink_cocoa"]) {
+      assert.equal((await fetch(`${baseUrl}/api/story`, {
+        method: "POST", headers, body: JSON.stringify({ chapterId: "lin-1", choiceId })
+      })).status, 200);
+    }
+    assert.equal((await fetch(`${baseUrl}/api/chapter/complete`, {
+      method: "POST", headers, body: JSON.stringify({ chapterId: "lin-1", readSeconds: 5 })
+    })).status, 200);
+    assert.equal((await fetch(`${baseUrl}/api/story/unlock`, {
+      method: "POST", headers, body: JSON.stringify({ chapterId: "lin-2" })
+    })).status, 200);
     const first = await fetch(`${baseUrl}/api/chat`, {
       method: "POST",
       headers,

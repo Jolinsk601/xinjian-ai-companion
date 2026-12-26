@@ -23,6 +23,7 @@ async function withServer(run, extraOptions = {}) {
   try {
     await run(`http://127.0.0.1:${port}`, { dataDir, server });
   } finally {
+    await server.locals.waitForMemoryTasks();
     await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
     rmSync(dataDir, { recursive: true, force: true });
   }
@@ -148,6 +149,19 @@ test("story choices persist across chapters and cannot be forged by text or repe
     assert.equal((await made.json()).state.drink, "燕麦拿铁");
     const first = await complete("lin-1", ["我不是来喝东西的"]);
     assert.equal((await first.json()).eligible, true);
+    assert.equal((await choose("lin-2", "photo_wait")).status, 403);
+    const blockedChat = await fetch(`${baseUrl}/api/chat`, {
+      method: "POST", headers,
+      body: JSON.stringify({ charId: "lin", chapterId: "lin-2", messages: [{ role: "user", content: "外婆的信在哪？" }] })
+    });
+    assert.equal(blockedChat.status, 403);
+    const unlock = () => fetch(`${baseUrl}/api/story/unlock`, {
+      method: "POST", headers, body: JSON.stringify({ chapterId: "lin-2", coins: 100000 })
+    });
+    const grant = await unlock();
+    assert.equal(grant.status, 200);
+    assert.equal((await grant.json()).coins, 70);
+    assert.equal((await (await unlock()).json()).coins, 70);
     const photo = await choose("lin-2", "photo_wait");
     assert.match((await photo.json()).reply, /纸条/);
     const notYet = await complete("lin-2", ["我从来不失眠"]);

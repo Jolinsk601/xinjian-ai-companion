@@ -12,6 +12,7 @@ const testCookie = id => `xinjian_session=${testSession.sign(id)}`;
 const { assertSafeExposure, createAppServer } = require("../server/server.js");
 const { createStorage } = require("../server/src/storage.js");
 const { createEventStore } = require("../server/src/events.js");
+const { createUsageStore } = require("../server/src/usage.js");
 
 async function startServer(extra = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), "xinjian-security-"));
@@ -34,7 +35,10 @@ async function startServer(extra = {}) {
     server,
     dataDir,
     baseUrl: `http://127.0.0.1:${port}`,
-    close: () => new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve())),
+    close: async () => {
+      await server.locals.waitForMemoryTasks();
+      return new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+    },
     cleanup: () => rmSync(dataDir, { recursive: true, force: true })
   };
 }
@@ -497,6 +501,25 @@ test("event deletion recovers other clients from backup if live log is corrupt",
     writeFileSync(join(dataDir, "events.jsonl"), "not-json\n");
     await events.deleteClient("deleted_client");
     assert.equal(events.readAll().filter(event => event.clientId === "other_client").length, 1);
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("account deletion retains only anonymous daily usage for platform cap", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "xinjian-usage-delete-"));
+  try {
+    const storage = createStorage({ dataDir });
+    const usage = createUsageStore(storage);
+    const day = "2026-12-26";
+    await usage.consumeDailyQuota("client_cost_deleted", 10, 2, day);
+    await usage.deleteClient("client_cost_deleted");
+    assert.equal(usage.getDailyUsed("client_cost_deleted", day), 0);
+    assert.equal(usage.getGlobalDailyUsed(day), 1);
+    assert.doesNotMatch(readFileSync(join(dataDir, "usage.json"), "utf8"), /client_cost_deleted/);
+    assert.equal((await usage.consumeDailyQuota("client_cost_other", 10, 1, day)).allowed, false);
+    const restored = createUsageStore(storage);
+    assert.equal(restored.getGlobalDailyUsed(day), 1);
   } finally {
     rmSync(dataDir, { recursive: true, force: true });
   }
