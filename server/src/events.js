@@ -176,8 +176,7 @@ function createEventStore(storage) {
       return normalized;
     },
     async deleteClient(clientId) {
-      const retained = storage.readJsonlSync(EVENTS_FILE).filter(event => event.clientId !== clientId);
-      await storage.replaceJsonlAndBackup(EVENTS_FILE, retained);
+      await storage.filterJsonlAndBackup(EVENTS_FILE, event => event.clientId !== clientId);
     },
     readAll() {
       return storage.readJsonlSync(EVENTS_FILE);
