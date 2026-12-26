@@ -546,6 +546,7 @@ const App = {
               if (!response.ok) throw new Error(body.message || "解锁失败");
               Store.state.storyEntitlement = { coins: body.coins, unlocked: body.unlocked };
               Store.save();
+              await this.syncStory();
               this.closeModal(); this.toast("解锁成功"); location.hash = "#/chapter/" + id;
             } catch (error) { this.toast(error.message); }
           } else if (Store.unlock(Store.chapter(id))) {
