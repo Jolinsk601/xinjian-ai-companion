@@ -193,7 +193,7 @@ const Store = {
     const value = String(text || "");
     if (/(?:不想|不要|别再|不愿).{0,8}(?:聊剧情|聊这章|继续剧情)/.test(value)) return true;
     return value.split(/[，。！？；,;]|但是|但/).some(part =>
-      /自由聊(?:天|聊)?/.test(part) && !/(?:不想|不要|不愿|别|不需要)(?:和你|再|先|去|进行)?自由聊/.test(part));
+      /自由聊(?:天|聊)?/.test(part) && !/(?:不想|不要|不愿|别|不需要).{0,8}自由聊/.test(part));
   },
   isUnlocked(ch) { return ch.price === 0 || !!this.state.unlocked[ch.id]; },
 
