@@ -144,13 +144,13 @@ const App = {
     const c = Store.character(charId);
     if (!text.trim() || this._busy) return;
     this._busy = true;
-    Store.addMessage(charId, "user", text);
+    const pendingChapterId = Store.state.currentChapter[charId] || "";
+    Store.addMessage(charId, "user", text, pendingChapterId);
     delete Store.state.storyProposal[charId];
     if (Store.state.currentChapter[charId] && /(?:只想|不想|不愿|别再|不要).{0,14}(?:聊剧情|聊这章|聊心情|喝东西|选饮品|继续剧情)|(?:自由聊天|换个话题)/.test(text)) {
       Store.state.storyRefusals[charId] = true;
       Store.save();
     }
-    const pendingChapterId = Store.state.currentChapter[charId] || "";
     if (pendingChapterId) Store.setChatSuggestionsPending(charId, pendingChapterId);
 
     if (AI.isCrisis(text)) {
@@ -168,8 +168,8 @@ const App = {
 
     try {
       const r = await AI.reply(c, Store.chat(charId), text);
-      Store.addMessage(charId, r.fallback ? "fallback" : "char", r.text);
-      const chapterId = Store.state.currentChapter[charId] || "";
+      Store.addMessage(charId, r.fallback ? "fallback" : "char", r.text, pendingChapterId);
+      const chapterId = pendingChapterId;
       const chapter = chapterId ? Store.chapter(chapterId) : null;
       const suggestions = Array.isArray(r.suggestions) && r.suggestions.length
         ? r.suggestions
@@ -208,10 +208,10 @@ const App = {
               <button class="btn ghost" data-act="close">明天再来</button>
             </div>`);
         } else {
-          Store.addMessage(charId, "system", error.message);
+          Store.addMessage(charId, "system", error.message, pendingChapterId);
         }
       } else {
-        Store.addMessage(charId, "system", "对话请求失败：" + error.message);
+        Store.addMessage(charId, "system", "对话请求失败：" + error.message, pendingChapterId);
       }
       Store.track("message_error", { charId, reason: error.message });
     }
@@ -449,8 +449,8 @@ const App = {
       const result = await response.json();
       if (!response.ok) throw new Error(result.message || "剧情选择失败");
       const option = Store.state.story[chapterId]?.options.find(item => item.id === choiceId);
-      if (!fromTyped) Store.addMessage(chapter.charId, "user", option?.label || "我做了一个选择");
-      Store.addMessage(chapter.charId, "story", result.reply);
+      if (!fromTyped) Store.addMessage(chapter.charId, "user", option?.label || "我做了一个选择", chapterId);
+      Store.addMessage(chapter.charId, "story", result.reply, chapterId);
       Store.state.story[chapterId] = result.state;
       delete Store.state.storyProposal[chapter.charId];
       if (Store.state.storyRefusals[chapter.charId]) delete Store.state.storyRefusals[chapter.charId];

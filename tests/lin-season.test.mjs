@@ -140,16 +140,21 @@ test("story and daily views keep separate histories and require intent confirmat
     Store.state.storyProposal.lin = { chapterId: "lin-1", choiceId: "sit_quietly", label: "想安静坐会儿" };
     const story = Views.chat(["lin"]);
     Store.state.currentChapter.lin = "";
+    Store.addMessage("lin", "char", "刚才那一幕，我听见了。", "lin-1");
     Store.addMessage("lin", "user", "我今天上班很忙");
     const daily = Views.chat(["lin"]);
-    return { story, daily, storyChapter: Store.chat("lin")[0].chapterId,
-      dailyChapter: Store.chat("lin").at(-1).chapterId };
+    Store.state.currentChapter.lin = "lin-1";
+    const storyAfterReply = Views.chat(["lin"]);
+    return { story, daily, storyAfterReply, storyChapter: Store.chat("lin")[0].chapterId,
+      dailyChapter: Store.chat("lin").find(m => m.text === "我今天上班很忙").chapterId };
   })()`, context);
   assert.match(result.story, /确认这个选择/);
   assert.match(result.story, /只是聊聊/);
   assert.match(result.story, /想安静坐会儿/);
   assert.doesNotMatch(result.daily, /想安静坐会儿/);
   assert.match(result.daily, /我今天上班很忙/);
+  assert.doesNotMatch(result.daily, /刚才那一幕，我听见了/);
+  assert.match(result.storyAfterReply, /刚才那一幕，我听见了/);
   assert.equal(result.storyChapter, "lin-1");
   assert.equal(result.dailyChapter, "");
   assert.equal(vm.runInContext('Store.isLinStoryChapter("lin-1")', context), true);
