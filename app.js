@@ -147,7 +147,7 @@ const App = {
     const pendingChapterId = Store.state.currentChapter[charId] || "";
     Store.addMessage(charId, "user", text, pendingChapterId);
     delete Store.state.storyProposal[charId];
-    if (Store.state.currentChapter[charId] && /(?:只想|不想|不愿|别再|不要).{0,14}(?:聊剧情|聊这章|聊心情|喝东西|选饮品|继续剧情)|(?:自由聊天|换个话题)/.test(text)) {
+    if (Store.state.currentChapter[charId] && Store.wantsFreeChat(text)) {
       Store.state.storyRefusals[charId] = true;
       Store.save();
     }

@@ -162,6 +162,9 @@ test("story and daily views keep separate histories and require intent confirmat
   assert.equal(result.dailyChapter, "");
   assert.equal(vm.runInContext('Store.isLinStoryChapter("lin-1")', context), true);
   assert.equal(vm.runInContext('Store.isLinStoryChapter("lin-1740000000")', context), false);
+  assert.equal(vm.runInContext('Store.wantsFreeChat("换个话题")', context), false);
+  assert.equal(vm.runInContext('Store.wantsFreeChat("不要喝东西，想安静坐会儿")', context), false);
+  assert.equal(vm.runInContext('Store.wantsFreeChat("我不想继续剧情")', context), true);
 });
 
 test("a published custom Lin chapter does not require the built-in story visit route", async () => {

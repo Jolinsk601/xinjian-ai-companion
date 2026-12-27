@@ -189,6 +189,7 @@ const Store = {
   },
 
   isLinStoryChapter(chapter) { return ["lin-1", "lin-2", "lin-3"].includes(typeof chapter === "string" ? chapter : chapter?.id); },
+  wantsFreeChat(text) { return /(?:只想自由聊天|转为自由聊天|切到自由聊天|(?:不想|不要|别再|不愿).{0,8}(?:聊剧情|聊这章|继续剧情))/.test(String(text || "")); },
   isUnlocked(ch) { return ch.price === 0 || !!this.state.unlocked[ch.id]; },
 
   unlock(ch) {
