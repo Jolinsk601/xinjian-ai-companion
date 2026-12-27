@@ -19,7 +19,8 @@ const STORY_OPTIONS = {
       { id: "ask_cooking", label: "你为什么学做饭？" },
       { id: "share_my_day", label: "先说说我今天" },
       { id: "see_menu", label: "我先看看菜单" },
-      { id: "avoid_menu", label: "我不想参与这件事" }
+      { id: "avoid_menu", label: "我不想参与这件事" },
+      { id: "leave_before_menu", label: "今天先走了" }
     ],
     [
       { id: "order_noodles", label: "我想试试鸡汤面" },
@@ -39,7 +40,8 @@ const STORY_OPTIONS = {
       { id: "ask_dish", label: "想听听你试的菜" },
       { id: "ask_grandma", label: "想听听外婆的事" },
       { id: "share_after_hours", label: "我想说说自己的事" },
-      { id: "share_silence", label: "安静坐一会儿" }
+      { id: "share_silence", label: "安静坐一会儿" },
+      { id: "leave_after_staying", label: "我先走了" }
     ]
   ]
 };
@@ -62,6 +64,8 @@ const REPLIES = {
   order_mushroom: "蘑菇土豆饼，好。你选的我记着；不吃肉也不用向谁解释。夜食我还会继续试。",
   no_food: "好，坐着就行。我会继续试夜食菜单，不用你替我定。",
   leave_after_menu: "今天就聊到这里。菜单我会慢慢改，路上小心。",
+  leave_before_menu: "今天先到这里。菜单我自己慢慢改，路上小心。",
+  leave_after_staying: "好，今天就到这里。夜里路上慢些。",
   stay_ten_minutes: "（把音乐放小）那就再坐十分钟。白天的招牌会留着，夜里的三道菜我也想继续做。想聊试菜、外婆，还是说说你的事？安静也行。",
   come_another_day: "好，下次路过再聊。我不会替你留座位，但你再来仍可以坐。",
   leave_at_closing: "晚安，门口台阶小心。不想留就不用留。",
@@ -102,7 +106,7 @@ function chooseStory(state, chapterId, choiceId, now = Date.now()) {
     throw Object.assign(new Error("此选项不属于当前剧情节点"), { status: 409, code: "invalid_story_choice" });
   }
   const decisions = [...current.decisions, choiceId];
-  const completed = choiceId === "leave_early" || choiceId === "come_another_day" || choiceId === "leave_at_closing"
+  const completed = ["leave_early", "leave_before_menu", "leave_after_staying", "come_another_day", "leave_at_closing"].includes(choiceId)
     || current.stage === STORY_OPTIONS[chapterId].length - 1;
   const chapter = {
     version: STORY_VERSION,
@@ -169,6 +173,7 @@ function proposeStoryChoice(state, chapterId, text) {
     ],
     "lin-2": [
       [
+        ["leave_before_menu", /^(?:我|今天)?(?:先走|走了|要走|离开)/],
         ["avoid_menu", /(?:不想参与|不想管店|你自己决定)/],
         ["ask_cooking", /(?:为什么学做饭|为什么做夜食|怎么学做饭)/],
         ["share_my_day", /(?:先说说我今天|先聊聊我|聊聊我的事)/],
@@ -189,6 +194,7 @@ function proposeStoryChoice(state, chapterId, text) {
         ["stay_ten_minutes", /(?:再坐十分钟|坐一会儿|我留下)/]
       ],
       [
+        ["leave_after_staying", /^(?:我|今天)?(?:先走|走了|要走|离开)/],
         ["ask_dish", /(?:试的菜|说说菜|聊聊试菜)/],
         ["ask_grandma", /(?:外婆的事|外婆怎么样|外婆的店)/],
         ["share_after_hours", /(?:说说我的事|我想说|聊聊我)/],

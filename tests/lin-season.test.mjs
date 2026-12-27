@@ -58,6 +58,18 @@ test("all three Lin chapters have explicit refusals and mutually exclusive outco
   assert.equal(state["lin-3"].completed, true);
   assert.equal(state["lin-3"].decisions.includes("stay_ten_minutes"), false);
   assert.deepEqual(storyView("lin-3", state).options, []);
+  for (const [chapterId, stages] of Object.entries(STORY_OPTIONS)) {
+    for (const [index, options] of stages.entries()) {
+      assert.ok(options.some(option => /leave|come_another_day/.test(option.id)), `${chapterId} stage ${index} needs an exit`);
+    }
+  }
+  const earlySecond = { "lin-1": state["lin-1"] };
+  earlySecond["lin-2"] = startStory(earlySecond, "lin-2", 180);
+  assert.equal(chooseStory(earlySecond, "lin-2", "leave_before_menu", 190).chapter.completed, true);
+  const afterStay = { "lin-1": state["lin-1"], "lin-2": state["lin-2"] };
+  afterStay["lin-3"] = startStory(afterStay, "lin-3", 200);
+  afterStay["lin-3"] = chooseStory(afterStay, "lin-3", "stay_ten_minutes", 210).chapter;
+  assert.equal(chooseStory(afterStay, "lin-3", "leave_after_staying", 220).chapter.completed, true);
   assert.equal(STORY_OPTIONS["lin-3"].length, 2);
   assert.match(enforceBoundary("我不要喝东西", "（端来一杯热可可）给你"), /不替你安排/);
   assert.match(enforceBoundary("不用喝东西", "给你一杯咖啡"), /不替你安排/);
