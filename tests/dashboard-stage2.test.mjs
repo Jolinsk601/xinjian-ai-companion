@@ -127,7 +127,11 @@ test("dashboard computes all 14 core metrics and valid-only creator earnings wit
       headers: { "content-type": "application/json", "cookie": testCookie("client_u1_full") },
       body: JSON.stringify({ charId: "lin", messages: [{ role: "user", content: "再来一句" }] })
     });
-    for (const choiceId of ["mood_tired", "drink_latte"]) {
+    assert.equal((await fetch(`${baseUrl}/api/story/visit`, {
+      method: "POST", headers: { "content-type": "application/json", "cookie": testCookie("client_u1_full") },
+      body: JSON.stringify({ chapterId: "lin-1" })
+    })).status, 200);
+    for (const choiceId of ["talk_today", "decline_umbrella"]) {
       const choice = await fetch(`${baseUrl}/api/story`, {
         method: "POST",
         headers: { "content-type": "application/json", "cookie": testCookie("client_u1_full") },

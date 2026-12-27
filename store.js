@@ -16,7 +16,11 @@ const Store = {
       chapterProgress: {},   // chapterId: reading and interaction validation
       story: {},             // authoritative scene choices from server
       storyEntitlement: null,
+      world: { events: [] },
+      legacyLinChat: null,
+      legacyLinStory: null,
       storyRefusals: {},
+      storyProposal: {},
       supports: {},          // creatorId: until timestamp
       chats: {},             // charId: [{role, text, ts}]
       demoTurns: {},         // charId: completed local demo turns
@@ -60,7 +64,9 @@ const Store = {
       this.state.foldDismissed = this.state.foldDismissed && typeof this.state.foldDismissed === "object" ? this.state.foldDismissed : {};
       this.state.chapterProgress = this.state.chapterProgress || {};
       this.state.story = this.state.story || {};
+      this.state.world = this.state.world || { events: [] };
       this.state.storyRefusals = this.state.storyRefusals || {};
+      this.state.storyProposal = this.state.storyProposal || {};
       this.state.clientId = this.state.clientId || this.defaults().clientId;
       this.state.profile = Object.assign(this.defaults().profile, this.state.profile || {});
       this.state.creatorProfile = Object.assign(this.defaults().creatorProfile, this.state.creatorProfile || {});
@@ -182,7 +188,7 @@ const Store = {
     this.state.coins -= coins; this.save(); return true;
   },
 
-  isUnlocked(ch) { return ch.id === "lin-2" ? Boolean(this.state.storyEntitlement?.unlocked) : ch.price === 0 || !!this.state.unlocked[ch.id]; },
+  isUnlocked(ch) { return ch.price === 0 || !!this.state.unlocked[ch.id]; },
 
   unlock(ch) {
     if (this.isUnlocked(ch)) return true;
@@ -235,10 +241,10 @@ const Store = {
   startChapterScene(ch) {
     if (!ch || !ch.charId) return false;
     const msgs = this.chat(ch.charId);
-    const legacyMarker = "—— 进入第 " + ch.no + " 章《" + ch.title + "》——";
+    const legacyMarker = new RegExp("^—— 进入第 " + ch.no + " 章《.+》——$");
     let removedLegacy = false;
     for (let i = msgs.length - 1; i >= 0; i -= 1) {
-      if (msgs[i] && msgs[i].role === "system" && msgs[i].text === legacyMarker) {
+      if (msgs[i] && msgs[i].role === "system" && legacyMarker.test(msgs[i].text)) {
         msgs.splice(i, 1);
         removedLegacy = true;
       }
@@ -276,8 +282,8 @@ const Store = {
     if (!hasOpening && ch.openingLine) {
       msgs.push({
         role: "char",
-        text: ch.id === "lin-2" && this.state.story["lin-1"]?.drink
-          ? ch.openingLine.replace("昨晚那杯我还记得", `昨晚你选的${this.state.story["lin-1"].drink}，我还记得`)
+        text: ch.id === "lin-2" && this.state.story["lin-1"]?.decisions.includes("borrow_umbrella")
+          ? ch.openingLine + " 上次借的伞还好用吗？不用急着还。"
           : ch.openingLine,
         chapterId: ch.id,
         opening: true,
@@ -312,7 +318,7 @@ const Store = {
       progress.validTexts.push(String(text).trim());
       progress.validTurns = progress.validTexts.length;
     }
-    progress.goalMet = (ch.id === "lin-1" || ch.id === "lin-2")
+    progress.goalMet = (["lin-1", "lin-2", "lin-3"].includes(ch.id))
       ? Boolean(this.state.story[ch.id]?.completed)
       : Validation.goalMet(ch, progress.validTexts);
     this.save();
@@ -381,7 +387,7 @@ const Store = {
     return this.memoryCategoryLabels[category] || "手动备注";
   },
   chat(charId) { return this.state.chats[charId] || (this.state.chats[charId] = []); },
-  addMessage(charId, role, text) { this.chat(charId).push({ role, text, ts: Date.now() }); this.save(); },
+  addMessage(charId, role, text) { this.chat(charId).push({ role, text, chapterId: this.state.currentChapter[charId] || "", ts: Date.now() }); this.save(); },
   suggestionKey(text) { return String(text || "").trim().toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, ""); },
   chapterSuggestions(charId, chapter) {
     const sent = new Set(this.chat(charId).filter(m => m.role === "user").map(m => this.suggestionKey(m.text)).filter(Boolean));

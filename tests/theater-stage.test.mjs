@@ -90,7 +90,8 @@ test("server prompt injects scene/storyRecap/hook/goal for the current chapter w
   const baseUrl = `http://127.0.0.1:${server.address().port}`;
   try {
     const headers = { "content-type": "application/json", "cookie": testCookie("client_theater_prompt") };
-    for (const choiceId of ["mood_quiet", "drink_cocoa"]) {
+    assert.equal((await fetch(`${baseUrl}/api/story/visit`, { method: "POST", headers, body: JSON.stringify({ chapterId: "lin-1" }) })).status, 200);
+    for (const choiceId of ["sit_quietly", "decline_umbrella"]) {
       assert.equal((await fetch(`${baseUrl}/api/story`, {
         method: "POST", headers, body: JSON.stringify({ chapterId: "lin-1", choiceId })
       })).status, 200);
@@ -98,7 +99,7 @@ test("server prompt injects scene/storyRecap/hook/goal for the current chapter w
     assert.equal((await fetch(`${baseUrl}/api/chapter/complete`, {
       method: "POST", headers, body: JSON.stringify({ chapterId: "lin-1", readSeconds: 5 })
     })).status, 200);
-    assert.equal((await fetch(`${baseUrl}/api/story/unlock`, {
+    assert.equal((await fetch(`${baseUrl}/api/story/visit`, {
       method: "POST", headers, body: JSON.stringify({ chapterId: "lin-2" })
     })).status, 200);
     const history = [];
@@ -196,7 +197,7 @@ test("chapter entry shows an idempotent stage card and openingLine without spend
   assert.equal(result.quotaUsed, 0, "local chapter opening must not consume chat quota");
   assert.match(result.html, /stage-card/);
   assert.match(result.html, /第 2 章 · 本章定场/);
-  assert.match(result.html, /<div class="stage-title">《灯下的旧照片》<\/div>/);
+  assert.match(result.html, /<div class="stage-title">《新菜单》<\/div>/);
   assert.match(result.html, /data-act="suggest-reply"/);
   for (const reply of result.suggestions) assert.ok(result.html.includes(reply));
   assert.match(result.actionHtml, /<span class="stage-action">（轻轻放下杯子）<\/span>/);
@@ -280,7 +281,8 @@ test("chat API returns dynamic suggestions from a single model call, strips the 
   const baseUrl = `http://127.0.0.1:${server.address().port}`;
   try {
     const headers = { "content-type": "application/json", "cookie": testCookie("client_suggestions_test") };
-    for (const choiceId of ["mood_quiet", "drink_cocoa"]) {
+    assert.equal((await fetch(`${baseUrl}/api/story/visit`, { method: "POST", headers, body: JSON.stringify({ chapterId: "lin-1" }) })).status, 200);
+    for (const choiceId of ["sit_quietly", "decline_umbrella"]) {
       assert.equal((await fetch(`${baseUrl}/api/story`, {
         method: "POST", headers, body: JSON.stringify({ chapterId: "lin-1", choiceId })
       })).status, 200);
@@ -288,7 +290,7 @@ test("chat API returns dynamic suggestions from a single model call, strips the 
     assert.equal((await fetch(`${baseUrl}/api/chapter/complete`, {
       method: "POST", headers, body: JSON.stringify({ chapterId: "lin-1", readSeconds: 5 })
     })).status, 200);
-    assert.equal((await fetch(`${baseUrl}/api/story/unlock`, {
+    assert.equal((await fetch(`${baseUrl}/api/story/visit`, {
       method: "POST", headers, body: JSON.stringify({ chapterId: "lin-2" })
     })).status, 200);
     const first = await fetch(`${baseUrl}/api/chat`, {
@@ -397,7 +399,7 @@ test("reaching chapter goal removes the loud top banner and shows a dismissible 
   assert.match(result.eligibleHtml, /fold-card/);
   assert.match(result.eligibleHtml, /本章收束 · 折笺/);
   assert.match(result.eligibleHtml, /继续留在这幕/);
-  assert.match(result.eligibleHtml, /前往第 2 章 →/);
+  assert.match(result.eligibleHtml, /结束这次来店，下次再见/);
   assert.doesNotMatch(result.dismissedHtml, /fold-card/);
   assert.doesNotMatch(result.dismissedHtml, /本章已达标/);
 });

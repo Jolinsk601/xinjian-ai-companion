@@ -92,105 +92,88 @@ test("BYOK endpoints (/api/providers and /api/provider/test) are removed", async
   });
 });
 
-test("Lin chapter completion requires recorded story events and reading", async () => {
+test("Lin chapters require server-confirmed events, not reading time, purchases or chat text", async () => {
   await withServer(async baseUrl => {
     const headers = { "content-type": "application/json", "cookie": testCookie("client_test_123") };
-    const tooShort = await fetch(`${baseUrl}/api/chapter/complete`, {
-      method: "POST", headers,
-      body: JSON.stringify({ chapterId: "lin-1", readSeconds: 4, userTurns: ["我今天有点累"] })
-    });
-    assert.equal((await tooShort.json()).eligible, false);
-
-    const goalComplete = await fetch(`${baseUrl}/api/chapter/complete`, {
-      method: "POST", headers,
-      body: JSON.stringify({ chapterId: "lin-1", readSeconds: 5, userTurns: ["我今天有点累"] })
-    });
-    const result = await goalComplete.json();
-    assert.equal(result.eligible, false);
-    assert.equal(result.goalMet, false);
-
-    const turnsComplete = await fetch(`${baseUrl}/api/chapter/complete`, {
-      method: "POST", headers,
-      body: JSON.stringify({ chapterId: "lin-1", readSeconds: 5, userTurns: ["第一条有效内容", "第二条有效内容", "第三条有效内容"] })
-    });
-    assert.equal((await turnsComplete.json()).eligible, false);
-    for (const choiceId of ["mood_quiet", "drink_cocoa"]) {
-      const selected = await fetch(`${baseUrl}/api/story`, {
-        method: "POST", headers, body: JSON.stringify({ chapterId: "lin-1", choiceId })
-      });
-      assert.equal(selected.status, 200);
-    }
-    const earned = await fetch(`${baseUrl}/api/chapter/complete`, {
-      method: "POST", headers,
-      body: JSON.stringify({ chapterId: "lin-1", readSeconds: 5, userTurns: ["我不是来喝东西的"] })
-    });
-    assert.equal((await earned.json()).eligible, true);
-  });
-});
-
-test("story choices persist across chapters and cannot be forged by text or repeated", async () => {
-  const prompts = [];
-  await withServer(async (baseUrl, { server }) => {
-    const headers = { "content-type": "application/json", "cookie": testCookie("client_story_branch") };
     const choose = (chapterId, choiceId) => fetch(`${baseUrl}/api/story`, {
       method: "POST", headers, body: JSON.stringify({ chapterId, choiceId })
     });
-    const complete = (chapterId, userTurns) => fetch(`${baseUrl}/api/chapter/complete`, {
-      method: "POST", headers,
-      body: JSON.stringify({ chapterId, readSeconds: 5, userTurns })
+    const start = chapterId => fetch(`${baseUrl}/api/story/visit`, {
+      method: "POST", headers, body: JSON.stringify({ chapterId })
     });
-    assert.equal((await choose("lin-2", "photo_wait")).status, 409);
-    assert.equal((await complete("lin-1", ["我不是来喝东西的", "我想喝一杯拿铁", "第三句闲聊"])).status, 200);
-    const before = await complete("lin-1", ["我想喝一杯拿铁"]);
-    assert.equal((await before.json()).eligible, false);
-    assert.equal((await choose("lin-1", "mood_tired")).status, 200);
-    assert.equal((await choose("lin-1", "mood_tired")).status, 409);
-    const made = await choose("lin-1", "drink_latte");
-    assert.equal((await made.json()).state.drink, "燕麦拿铁");
-    const first = await complete("lin-1", ["我不是来喝东西的"]);
-    assert.equal((await first.json()).eligible, true);
-    assert.equal((await choose("lin-2", "photo_wait")).status, 403);
-    const blockedChat = await fetch(`${baseUrl}/api/chat`, {
-      method: "POST", headers,
-      body: JSON.stringify({ charId: "lin", chapterId: "lin-2", messages: [{ role: "user", content: "外婆的信在哪？" }] })
+    const complete = (chapterId, readSeconds = 0) => fetch(`${baseUrl}/api/chapter/complete`, {
+      method: "POST", headers, body: JSON.stringify({ chapterId, readSeconds, userTurns: ["不喝咖啡，也不吃饭"] })
     });
-    assert.equal(blockedChat.status, 403);
-    const unlock = () => fetch(`${baseUrl}/api/story/unlock`, {
-      method: "POST", headers, body: JSON.stringify({ chapterId: "lin-2", coins: 100000 })
+    assert.equal((await (await complete("lin-1", 100)).json()).eligible, false);
+    assert.equal((await choose("lin-1", "sit_quietly")).status, 409, "entering the scene is required");
+    assert.equal((await start("lin-1")).status, 200);
+    assert.equal((await choose("lin-1", "sit_quietly")).status, 200);
+    assert.equal((await (await complete("lin-1", 0)).json()).eligible, false);
+    assert.equal((await choose("lin-1", "decline_umbrella")).status, 200);
+    const result = await (await complete("lin-1", 0)).json();
+    assert.equal(result.eligible, true, "refusal is a valid ending without a reading timer");
+    assert.equal(result.readMet, false);
+    assert.equal((await start("lin-2")).status, 200);
+  });
+});
+
+test("three visits preserve refusals and independent life without inventing a shared past", async () => {
+  const prompts = [];
+  await withServer(async (baseUrl, { server }) => {
+    const headers = { "content-type": "application/json", "cookie": testCookie("client_story_branch") };
+    const start = chapterId => fetch(`${baseUrl}/api/story/visit`, {
+      method: "POST", headers, body: JSON.stringify({ chapterId })
     });
-    const grant = await unlock();
-    assert.equal(grant.status, 200);
-    assert.equal((await grant.json()).coins, 70);
-    assert.equal((await (await unlock()).json()).coins, 70);
-    const photo = await choose("lin-2", "photo_wait");
-    assert.match((await photo.json()).reply, /纸条/);
-    const notYet = await complete("lin-2", ["我从来不失眠"]);
-    assert.equal((await notYet.json()).eligible, false);
-    const letter = await choose("lin-2", "letter_respect");
-    assert.match((await letter.json()).reply, /决定留给我/);
-    assert.equal((await (await complete("lin-2", ["我从来不失眠"])).json()).eligible, true);
+    const choose = (chapterId, choiceId) => fetch(`${baseUrl}/api/story`, {
+      method: "POST", headers, body: JSON.stringify({ chapterId, choiceId })
+    });
+    const complete = chapterId => fetch(`${baseUrl}/api/chapter/complete`, {
+      method: "POST", headers, body: JSON.stringify({ chapterId, readSeconds: 0 })
+    });
+    assert.equal((await start("lin-2")).status, 409);
+    assert.equal((await start("lin-1")).status, 200);
+    assert.equal((await start("lin-1")).status, 200, "re-entry must not count as another visit");
+    assert.equal((await choose("lin-1", "talk_today")).status, 200);
+    assert.equal((await choose("lin-1", "talk_today")).status, 409);
+    const borrowed = await (await choose("lin-1", "borrow_umbrella")).json();
+    assert.deepEqual(borrowed.state.decisions, ["talk_today", "borrow_umbrella"]);
+    assert.equal((await complete("lin-1")).status, 200);
+    assert.equal((await start("lin-2")).status, 200);
+    assert.equal((await choose("lin-2", "ask_cooking")).status, 200);
+    assert.equal((await (await complete("lin-2")).json()).eligible, false);
+    assert.equal((await choose("lin-2", "no_food")).status, 200);
+    assert.equal((await (await complete("lin-2")).json()).eligible, true);
     const state = await (await fetch(`${baseUrl}/api/story`, { headers })).json();
-    assert.equal(state.story["lin-1"].drink, "燕麦拿铁");
-    assert.deepEqual(state.story["lin-2"].decisions, ["photo_wait", "letter_respect"]);
+    assert.equal(state.story["lin-1"].visitOrdinal, 1);
+    assert.equal(state.story["lin-2"].visitOrdinal, 2);
+    assert.equal(state.story["lin-1"].drink, undefined);
+    assert.deepEqual(state.story["lin-2"].decisions, ["ask_cooking", "no_food"]);
+    assert.equal(state.world.events.length, 0, "shopping cannot happen before the next opening");
+    assert.equal((await start("lin-3")).status, 200);
+    const later = await (await choose("lin-3", "come_another_day")).json();
+    assert.equal(later.state.completed, true);
+    assert.equal(later.state.decisions.includes("stay_ten_minutes"), false);
+    assert.equal((await (await complete("lin-3")).json()).eligible, true);
+    assert.equal((await choose("lin-3", "ask_grandma")).status, 409);
     const reply = await fetch(`${baseUrl}/api/chat`, {
       method: "POST", headers,
       body: JSON.stringify({ charId: "lin", chapterId: "lin-2", messages: [{ role: "user", content: "路由器断网该怎么办？" }] })
     });
     assert.equal(reply.status, 200);
     const prompt = prompts.find(text => text.includes("【当前剧情】第 2 章"));
-    assert.match(prompt, /第一次雨夜用户选了燕麦拿铁/);
-    assert.match(prompt, /用户对照片的态度是尊重林晏的边界/);
+    assert.match(prompt, /用户确实借走了一把旧伞/);
+    assert.match(prompt, /用户没有确认任何菜/);
+    assert.doesNotMatch(prompt, /遗信|纸条|第一次雨夜用户选了/);
     await server.locals.waitForMemoryTasks();
   }, {
     config: { aiApiKey: "sk-story-test-only" },
     fetchImpl: async (_url, options) => {
       prompts.push(JSON.parse(options.body).messages[0].content);
-      return new Response(JSON.stringify({ choices: [{ message: { content: "（放下杯子）先检查路由器，纸条我先收好。" } }], usage: { total_tokens: 20 } }),
+      return new Response(JSON.stringify({ choices: [{ message: { content: "（放下试菜卡）先检查路由器，我听着。" } }], usage: { total_tokens: 20 } }),
         { status: 200, headers: { "content-type": "application/json" } });
     }
   });
 });
-
 test("loadConfig defaults host to 127.0.0.1 and honors HOST and PORT env vars", () => {
   const prevHost = process.env.HOST;
   const prevPort = process.env.PORT;

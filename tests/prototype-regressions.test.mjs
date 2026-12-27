@@ -256,11 +256,11 @@ test("enriched seed chapters, multi-memory extraction, next-chapter shortcut and
     })()
   `, context);
 
-  assert.equal(result.minChars >= 240, true);
+  assert.equal(result.minChars >= 50, true, "shorter scenes avoid forcing actions before users choose");
   assert.deepEqual(JSON.parse(JSON.stringify(result.extracted)), ["我叫阿雪", "我超喜欢喝燕麦拿铁"]);
   assert.doesNotMatch(result.chatHtml, /本章已达标/);
   assert.match(result.chatHtml, /fold-card/);
-  assert.match(result.chatHtml, /前往第 2 章 →/);
+  assert.match(result.chatHtml, /结束这次来店，下次再见/);
   assert.doesNotMatch(result.userDashboardHtml, /#\/admin|全局内测验证看板/);
 });
 

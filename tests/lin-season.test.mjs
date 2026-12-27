@@ -1,0 +1,174 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import vm from "node:vm";
+
+const require = createRequire(import.meta.url);
+const { createAppServer } = require("../server/server.js");
+const { buildBaseSystemPrompt } = require("../server/src/prompt.js");
+const { createSessionManager } = require("../server/src/session.js");
+const { STORY_OPTIONS, startStory, chooseStory, storyView, worldView, proposeStoryChoice, enforceBoundary } = require("../server/src/story.js");
+const secret = "xinjian-test-session-secret";
+const session = createSessionManager({ sessionSecret: secret });
+const cookie = id => `xinjian_session=${session.sign(id)}`;
+
+async function withServer(run, { legacy = false } = {}) {
+  const dataDir = mkdtempSync(join(tmpdir(), "lin-season-"));
+  if (legacy) writeFileSync(join(dataDir, "usage.json"), JSON.stringify({
+    story: { client_lin_legacy: { "lin-1": { stage: 2, decisions: ["mood_quiet", "drink_cocoa"], completed: true, drink: "热可可" } } },
+    chapterCompletions: { client_lin_legacy: { "lin-1": { eligible: true, readMet: true, completedAt: 123 } } }
+  }));
+  const server = createAppServer({ dataDir, config: { port: 0, sessionSecret: secret, aiApiKey: "sk-lin-test" },
+    fetchImpl: async () => new Response(JSON.stringify({
+      choices: [{ message: { content: "（端来一杯热可可）已经给你做好了。\n<<SUGGESTIONS>>[\"尝尝热可可\",\"我再喝一杯\"]" } }],
+      usage: { total_tokens: 20 }
+    }), { status: 200, headers: { "content-type": "application/json" } })
+  });
+  await new Promise((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
+  try { await run(`http://127.0.0.1:${server.address().port}`, dataDir); }
+  finally {
+    await server.locals.waitForMemoryTasks();
+    await new Promise(resolve => server.close(resolve));
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+}
+
+test("all three Lin chapters have explicit refusals and mutually exclusive outcomes", () => {
+  const state = {};
+  state["lin-1"] = startStory(state, "lin-1", 100);
+  assert.equal(state["lin-1"].visitOrdinal, 1);
+  state["lin-1"] = chooseStory(state, "lin-1", "sit_quietly", 110).chapter;
+  assert.equal(proposeStoryChoice(state, "lin-1", "不借伞，谢谢")?.choiceId, "decline_umbrella");
+  assert.equal(proposeStoryChoice(state, "lin-1", "我不要喝热可可"), null);
+  state["lin-1"] = chooseStory(state, "lin-1", "decline_umbrella", 120).chapter;
+  assert.equal(state["lin-1"].completed, true);
+  assert.equal(state["lin-1"].decisions.includes("borrow_umbrella"), false);
+  state["lin-2"] = startStory(state, "lin-2", 130);
+  state["lin-2"] = chooseStory(state, "lin-2", "avoid_menu", 140).chapter;
+  assert.equal(proposeStoryChoice(state, "lin-2", "不想吃鸡汤面")?.choiceId, "no_food");
+  state["lin-2"] = chooseStory(state, "lin-2", "no_food", 150).chapter;
+  state["lin-3"] = startStory(state, "lin-3", 160);
+  state["lin-3"] = chooseStory(state, "lin-3", "come_another_day", 170).chapter;
+  assert.equal(state["lin-3"].completed, true);
+  assert.equal(state["lin-3"].decisions.includes("stay_ten_minutes"), false);
+  assert.deepEqual(storyView("lin-3", state).options, []);
+  assert.equal(STORY_OPTIONS["lin-3"].length, 2);
+  assert.match(enforceBoundary("我不要喝东西", "（端来一杯热可可）给你"), /不替你安排/);
+});
+
+test("Lin independently shops after the next open night and never fabricates shared events", () => {
+  const first = Date.parse("2026-12-27T15:00:00Z"); // Sunday 23:00 in Shanghai
+  const state = { "lin-1": { version: 2, completed: true, completedAt: first, decisions: ["decline_umbrella"] } };
+  assert.equal(worldView(state, first).events.length, 0);
+  assert.equal(worldView(state, Date.parse("2026-12-30T07:59:59Z")).events.length, 0);
+  const after = worldView(state, Date.parse("2026-12-30T08:00:00Z"));
+  assert.deepEqual(after.events.map(event => event.id), ["market_ingredients"]);
+  assert.match(after.events[0].text, /独自/);
+  assert.deepEqual(worldView(state, Date.parse("2026-12-31T08:00:00Z")).events.map(event => event.id), ["market_ingredients", "menu_revision"]);
+  assert.match(worldView({}, Date.parse("2026-12-28T03:00:00Z")).status, /休息/);
+  assert.match(worldView({}, Date.parse("2026-12-27T16:10:00Z")).status, /夜食营业中/);
+});
+
+test("daily chat remembers confirmed shared events without advancing chapter nodes", () => {
+  const storyState = {
+    "lin-1": { completed: true, decisions: ["sit_quietly", "decline_umbrella"] },
+    "lin-2": { completed: true, decisions: ["avoid_menu", "no_food"] },
+    world: { events: [{ text: "林晏独自去了菜市场。" }] }
+  };
+  const prompt = buildBaseSystemPrompt({ charId: "lin", chapterId: "", storyState });
+  assert.match(prompt, /用户拒绝了伞；不曾借伞/);
+  assert.match(prompt, /用户没有确认任何菜/);
+  assert.match(prompt, /独自去了菜市场/);
+  assert.doesNotMatch(prompt, /【当前剧情节点】/);
+  assert.doesNotMatch(prompt, /遗信|纸条/);
+});
+
+test("typed refusal is not committed as a choice and bad model action is replaced", async () => {
+  await withServer(async baseUrl => {
+    const headers = { "content-type": "application/json", cookie: cookie("client_lin_refusal") };
+    const visit = await fetch(`${baseUrl}/api/story/visit`, {
+      method: "POST", headers, body: JSON.stringify({ chapterId: "lin-1" })
+    });
+    assert.equal(visit.status, 200);
+    const chat = await fetch(`${baseUrl}/api/chat`, {
+      method: "POST", headers, body: JSON.stringify({ charId: "lin", chapterId: "lin-1", messages: [{ role: "user", content: "我不要喝东西，想安静坐会儿" }] })
+    });
+    const body = await chat.json();
+    assert.equal(chat.status, 200);
+    assert.match(body.text, /不替你安排/);
+    assert.equal(body.storyProposal.choiceId, "sit_quietly");
+    assert.equal(body.suggestions.some(text => /喝|吃/.test(text)), false);
+    const before = await (await fetch(`${baseUrl}/api/story`, { headers })).json();
+    assert.deepEqual(before.story["lin-1"].decisions, [], "proposal must require explicit confirmation");
+    const confirm = await fetch(`${baseUrl}/api/story`, {
+      method: "POST", headers, body: JSON.stringify({ chapterId: "lin-1", choiceId: body.storyProposal.choiceId })
+    });
+    assert.equal(confirm.status, 200);
+    assert.deepEqual((await confirm.json()).state.decisions, ["sit_quietly"]);
+  });
+});
+
+test("story and daily views keep separate histories and require intent confirmation", () => {
+  const disk = new Map();
+  const context = vm.createContext({
+    console, Date, Math, URLSearchParams,
+    localStorage: {
+      getItem: key => disk.get(key) ?? null,
+      setItem: (key, value) => disk.set(key, String(value)),
+      removeItem: key => disk.delete(key)
+    },
+    sessionStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
+    setTimeout(callback) { callback(); return 0; },
+    fetch() { throw new Error("network not expected"); }
+  });
+  context.window = context;
+  for (const file of ["data.js", "config.js", "valid.js", "store.js", "ai.js", "views.js"]) {
+    vm.runInContext(readFileSync(new URL(`../${file}`, import.meta.url), "utf8"), context, { filename: file });
+  }
+  const result = vm.runInContext(`(() => {
+    Store.load();
+    Store.state.ageOk = true;
+    Store.state.currentChapter.lin = "lin-1";
+    Store.state.story["lin-1"] = { version: 2, stage: 0, startedAt: 123, decisions: [], completed: false,
+      options: [{ id: "sit_quietly", label: "想安静坐会儿" }] };
+    Store.addMessage("lin", "user", "想安静坐会儿");
+    Store.state.storyProposal.lin = { chapterId: "lin-1", choiceId: "sit_quietly", label: "想安静坐会儿" };
+    const story = Views.chat(["lin"]);
+    Store.state.currentChapter.lin = "";
+    Store.addMessage("lin", "user", "我今天上班很忙");
+    const daily = Views.chat(["lin"]);
+    return { story, daily, storyChapter: Store.chat("lin")[0].chapterId,
+      dailyChapter: Store.chat("lin").at(-1).chapterId };
+  })()`, context);
+  assert.match(result.story, /确认这个选择/);
+  assert.match(result.story, /只是聊聊/);
+  assert.match(result.story, /想安静坐会儿/);
+  assert.doesNotMatch(result.daily, /想安静坐会儿/);
+  assert.match(result.daily, /我今天上班很忙/);
+  assert.equal(result.storyChapter, "lin-1");
+  assert.equal(result.dailyChapter, "");
+});
+
+test("old demo choices and completions cannot unlock the new chapters; deletion clears archived data", async () => {
+  await withServer(async (baseUrl, dataDir) => {
+    const headers = { "content-type": "application/json", cookie: cookie("client_lin_legacy") };
+    const before = await (await fetch(`${baseUrl}/api/story`, { headers })).json();
+    assert.deepEqual(before.story["lin-1"].decisions, []);
+    assert.equal(before.completions["lin-1"], undefined);
+    assert.equal((await fetch(`${baseUrl}/api/story/visit`, {
+      method: "POST", headers, body: JSON.stringify({ chapterId: "lin-2" })
+    })).status, 409);
+    assert.equal((await fetch(`${baseUrl}/api/story/visit`, {
+      method: "POST", headers, body: JSON.stringify({ chapterId: "lin-1" })
+    })).status, 200);
+    const archived = JSON.parse(readFileSync(join(dataDir, "usage.json"), "utf8"));
+    assert.deepEqual(archived.legacyStory.client_lin_legacy["lin-1"].decisions, ["mood_quiet", "drink_cocoa"]);
+    const removed = await fetch(`${baseUrl}/api/account/data`, { method: "DELETE", headers });
+    assert.equal(removed.status, 200);
+    const data = readFileSync(join(dataDir, "usage.json"), "utf8");
+    assert.equal(data.includes("client_lin_legacy"), false);
+  }, { legacy: true });
+});

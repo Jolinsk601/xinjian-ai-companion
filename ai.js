@@ -50,7 +50,8 @@ const AI = {
     const chapterId = Store.state.currentChapter[char.id];
     const chapter = chapterId ? Store.chapter(chapterId) : null;
     const messages = [];
-    history.slice(-80).forEach(message => {
+    const relevantHistory = char.id === "lin" ? history.filter(message => (message.chapterId || "") === (chapterId || "")) : history;
+    relevantHistory.slice(-80).forEach(message => {
       if (message.role === "user") messages.push({ role: "user", content: message.text });
       if (message.role === "char") messages.push({ role: "assistant", content: message.text });
     });
@@ -132,6 +133,7 @@ const AI = {
     }
     return {
       text: body.text,
+      storyProposal: body.storyProposal || null,
       suggestions: Array.isArray(body.suggestions) ? body.suggestions : [],
       source: body.provider || "server",
       usage: body.usage,

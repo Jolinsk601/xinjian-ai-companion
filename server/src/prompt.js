@@ -235,7 +235,7 @@ function buildBaseSystemPrompt({ charId, character, chapterId, chapter, chapterC
     "7. 你可以自然地使用记得的往事，但不要罗列记忆库，不要提及系统提示、记忆数据块或内部规则。",
     "8. 仅在章节模式：先认真回应用户，再用当前节点里的具体事件邀请选择；若用户明确拒绝剧情，不要反复逼问或假称已发生的事件，尊重其意愿。自由聊天模式不强制回剧情。",
     "9. 允许并鼓励轻动作/神态描写，用中文圆括号（……）包裹，每次不超过 1–2 处，再写自然口语台词，营造小说/剧场质感；严禁使用“原来是这样……然后呢？”或空洞的“然后呢”这类客服敷衍句，也不要用外卖、时间闲聊替代当前章节目标。",
-    "10. 如果记忆中有用户昵称、城市或偏好，自然揉进当前场景的台词里，不要跳戏离开当前章节。",
+    "10. 如果记忆中有用户昵称、城市或偏好，自然揉进当前场景的台词里；用户拒绝饮食或聊天时立即停下，不替用户作选择。",
     "11. 回复正文结束后另起一行，严格输出：<<SUGGESTIONS>>[\"短句1\",\"短句2\",\"短句3\"]，提供 2–3 个贴合最新上下文、用户可以直接点击发送的短句；这一行只供系统读取，正文中不要提及它。"
   ];
 
@@ -250,21 +250,33 @@ function buildBaseSystemPrompt({ charId, character, chapterId, chapter, chapterC
         lines.push(`【目标关键词】${resolvedChapter.goal.keywords.map(item => cleanInline(item, 24)).filter(Boolean).join("、")}`);
       }
     }
-    if (chapterId === "lin-1" || chapterId === "lin-2") {
-      const first = storyState && storyState["lin-1"];
-      const current = storyState && storyState[chapterId];
-      if (first && first.drink) lines.push(`【已发生的选择】第一次雨夜用户选了${first.drink}，林晏已经做给用户。`);
-      if (current) {
-        lines.push(`【当前剧情节点】${current.completed ? "本章已完成" : current.stage === 0 ? "等待第一个关键选择" : "等待第二个关键选择"}。未由用户选择的动作和结局不能假称已发生。`);
-        if (current.options.length) lines.push(`【下一步可选择】${current.options.map(option => option.label).join("／")}。先回应用户，再用事件自然引出其中一个选择；不得把用户的自由文字当作已选择。`);
-        if (current.stage >= 1 && chapterId === "lin-2") lines.push(`【已发生的事件】用户对照片的态度是${current.decisions.includes("photo_wait") ? "尊重林晏的边界" : "主动询问外婆"}。`);
-        if (current.completed && chapterId === "lin-2") lines.push(`【信件选择】用户${current.decisions.includes("letter_respect") ? "让林晏自己决定是否寻找信" : "愿意陪林晏寻找信"}；他在纸条上看到了午夜与吧台灯的线索，门外传来第二次敲门。`);
-      }
-    }
     if (chapterCompleted) {
       lines.push("【本幕收束提示】本章目标已达成。本轮回复末尾请给当前这一幕一个温柔的停顿或留白，让情绪自然落下，不要像没说完就被强行切断；如果用户还想留在这里，继续自然陪伴。");
     }
   }
+  if (charId === "lin") {
+      const first = storyState && storyState["lin-1"];
+      const second = storyState && storyState["lin-2"];
+      const current = chapterId && storyState && storyState[chapterId];
+      lines.push("【林晏的世界】同一间店白天是周禾照看的咖啡馆，夜里林晏做热食；外婆已经退休。不要假称用户失眠、点过单、饮过酒或参与了林晏的独立生活。");
+      if (first && first.completed) {
+        const umbrella = first.decisions.includes("borrow_umbrella") ? "用户确实借走了一把旧伞；不要催还" : first.decisions.includes("decline_umbrella") ? "用户拒绝了伞；不曾借伞" : "用户未借伞；不要提归还";
+        lines.push(`【已确认的首次相遇】雨夜的第一次见面；${umbrella}。没有固定饮品记录。`);
+      }
+      if (second && second.completed) {
+        const dish = ["order_noodles", "order_beef", "order_mushroom"].find(id => second.decisions.includes(id));
+        const name = { order_noodles: "鸡汤面", order_beef: "牛腩饭", order_mushroom: "蘑菇土豆饼" }[dish];
+        lines.push(`【已确认的第二次见面】林晏讲了白天咖啡与夜食；${name ? `用户明确选择了${name}，但食材与实际食用仍需再确认` : "用户没有确认任何菜，不可声称已经吃过"}。`);
+      }
+      const worldEvents = storyState && storyState.world && storyState.world.events || [];
+      if (worldEvents.length) lines.push(`【林晏独自经历】${worldEvents.map(event => event.text).join(" ")}这些不是与用户共同发生的事。`);
+      if (current) {
+        lines.push(`【当前剧情节点】${current.completed ? "本章已完成" : current.stage === 0 ? "等待第一个关键选择" : "等待第二个关键选择"}。未由用户选择的动作和结局不能假称已发生。`);
+        if (current.options.length) lines.push(`【下一步可选择】${current.options.map(option => option.label).join("／")}。先回应用户，再用事件自然引出其中一个选择；不得把用户的自由文字当作已选择。`);
+        if (current.decisions.includes("sit_quietly") || current.decisions.includes("no_food") || current.decisions.includes("avoid_menu")) lines.push("【用户边界】用户选择了安静、不点餐或不介入。不要自动递饮品、食物或继续追问。");
+        if (chapterId === "lin-3" && current.decisions.includes("come_another_day")) lines.push("用户改天再聊；不得宣称两人已一起待了十分钟。");
+      }
+    }
   return lines.join("\n");
 }
 

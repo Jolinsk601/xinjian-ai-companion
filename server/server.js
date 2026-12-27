@@ -7,6 +7,7 @@ const { SEED_CHAPTER_CHAR, evaluateChapter } = require("./src/chapter-validation
 const { createStorage } = require("./src/storage");
 const { createEventStore } = require("./src/events");
 const { createUsageStore } = require("./src/usage");
+const { enforceBoundary, proposeStoryChoice } = require("./src/story");
 const { buildDashboard, verifyAdminAccess } = require("./src/dashboard");
 const {
   createMemoryStore,
@@ -692,6 +693,14 @@ function createAppServer(options = {}) {
         return sendJson(response, 405, { error: "method_not_allowed" });
       }
 
+      if (url.pathname === "/api/story/visit") {
+        if (request.method !== "POST") return sendJson(response, 405, { error: "method_not_allowed" });
+        const clientId = requireClientId(request);
+        const body = await readBody(request);
+        const state = await usageStore.beginStoryChapter(clientId, String(body.chapterId || ""));
+        return sendJson(response, 200, { ok: true, state, world: usageStore.getWorld(clientId) });
+      }
+
       if (url.pathname === "/api/story/unlock") {
         if (request.method !== "POST") return sendJson(response, 405, { error: "method_not_allowed" });
         const clientId = requireClientId(request);
@@ -703,7 +712,7 @@ function createAppServer(options = {}) {
       if (url.pathname === "/api/story") {
         const clientId = requireClientId(request);
         if (request.method === "GET") {
-          return sendJson(response, 200, { story: usageStore.getStory(clientId), entitlement: usageStore.storyEntitlement(clientId) });
+          return sendJson(response, 200, { story: usageStore.getStory(clientId), world: usageStore.getWorld(clientId), completions: usageStore.getChapterCompletions(clientId), entitlement: usageStore.storyEntitlement(clientId) });
         }
         if (request.method === "POST") {
           const body = await readBody(request);
@@ -733,11 +742,11 @@ function createAppServer(options = {}) {
           config,
           customChapter && customChapter.goal ? customChapter.goal.keywords : null
         );
-        if (chapterId === "lin-1" || chapterId === "lin-2") {
+        if (chapterId === "lin-1" || chapterId === "lin-2" || chapterId === "lin-3") {
           const story = usageStore.getStory(clientId, chapterId);
           evaluation.goalMet = story.completed;
           evaluation.validTurns = story.decisions.length;
-          evaluation.eligible = evaluation.readMet && story.completed;
+          evaluation.eligible = story.completed;
         }
         const charId = SEED_CHAPTER_CHAR[chapterId] || (customChapter && customChapter.charId) || "";
         if (evaluation.eligible) {
@@ -767,8 +776,11 @@ function createAppServer(options = {}) {
         const messages = validateMessages(body.messages);
         const charId = String(body && body.charId || "").trim().slice(0, 80);
         const chapterId = String(body && body.chapterId || "").trim().slice(0, 80);
-        if (chapterId === "lin-2" && !usageStore.storyEntitlement(clientId).unlocked) {
-          throw Object.assign(new Error("请先解锁第二章"), { status: 403, code: "story_chapter_locked" });
+        if (chapterId.startsWith("lin-") && charId !== "lin") {
+          throw Object.assign(new Error("章节角色不匹配"), { status: 400, code: "story_character_mismatch" });
+        }
+        if ((chapterId === "lin-2" || chapterId === "lin-3") && !usageStore.getStory(clientId, chapterId)?.startedAt) {
+          throw Object.assign(new Error("请先完成上一章并进入这次来店"), { status: 403, code: "story_chapter_locked" });
         }
         const isMember = membershipStore.isMember(clientId);
 
@@ -843,7 +855,7 @@ function createAppServer(options = {}) {
           memoryState,
           seedData,
           now: Date.now(),
-          storyState: chapterId.startsWith("lin-") ? usageStore.getStory(clientId) : null,
+          storyState: charId === "lin" ? { ...usageStore.getStory(clientId), world: usageStore.getWorld(clientId) } : null,
           maxTokens: config.contextTokenBudget || 4000
         });
         const effectiveMessages = context.messages;
@@ -878,6 +890,7 @@ function createAppServer(options = {}) {
             }
           });
           const parsedReply = parseChatReply(result.text);
+          const boundaryReply = charId === "lin" ? enforceBoundary(userMessages.at(-1)?.content, parsedReply.reply) : null;
           const suggestions = finalizeChatSuggestions({
             modelSuggestions: parsedReply.suggestions,
             chapter: chapterInfo,
@@ -887,8 +900,9 @@ function createAppServer(options = {}) {
             ok: true,
             provider: connection.provider.id,
             model: connection.model,
-            text: parsedReply.reply || "……",
-            suggestions,
+            text: boundaryReply || parsedReply.reply || "……",
+            suggestions: boundaryReply ? ["想安静坐会儿", "先聊点别的", "今天先走了"] : suggestions,
+            ...(chapterId.startsWith("lin-") ? { storyProposal: proposeStoryChoice(usageStore.getStory(clientId), chapterId, userMessages.at(-1)?.content) } : {}),
             usage: result.usage,
             quota: {
               used: quota.used,
