@@ -226,8 +226,18 @@ test("backup scrub removes one client and retains verifiable backups for others"
         });
         assert.equal(response.status, 201);
       }
+      writeFileSync(join(dataDir, "usage.json"), JSON.stringify({
+        story: { client_deleted_01: { "lin-1": { completed: true } } },
+        legacyStory: {
+          client_deleted_01: { "lin-1": { decisions: ["drink_cocoa"] } },
+          client_retained_02: { "lin-1": { decisions: ["sit_quietly"] } }
+        }
+      }));
       const { backupDir } = createBackup({ dataDir, backupRoot });
       removeClientFromBackup(backupRoot, "client_deleted_01");
+      const backedUsage = readFileSync(join(backupDir, "usage.json"), "utf8");
+      assert.doesNotMatch(backedUsage, /client_deleted_01/);
+      assert.match(backedUsage, /client_retained_02/);
       const content = readFileSync(join(backupDir, "memories.json"), "utf8");
       assert.doesNotMatch(content, /client_deleted_01/);
       assert.match(content, /client_retained_02/);

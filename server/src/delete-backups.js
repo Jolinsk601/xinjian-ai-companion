@@ -23,6 +23,7 @@ function removeClientFromBackup(root, clientId) {
         if (data.byClient) delete data.byClient[clientId];
         if (data.chapterCompletions) delete data.chapterCompletions[clientId];
         if (data.story) delete data.story[clientId];
+        if (data.legacyStory) delete data.legacyStory[clientId];
         if (data.betaWallets) delete data.betaWallets[clientId];
         if (data.dailyRequests) {
           data.deletedRequestTotals = data.deletedRequestTotals || {};
