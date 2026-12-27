@@ -36,6 +36,27 @@ async function createPrototype() {
   return context;
 }
 
+test("static greetings never carry a model-reply badge, including old saved greetings", async () => {
+  const context = await createPrototype();
+  const result = vm.runInContext(`
+    (() => {
+      const first = Views.chat(["lin"]);
+      const opening = Store.chat("lin")[0].opening;
+      Store.chat("lin")[0].opening = false;
+      const migrated = Views.chat(["lin"]);
+      const restored = Store.chat("lin")[0].opening;
+      Store.addMessage("lin", "char", "这是模型刚刚生成的回复");
+      const model = Views.chat(["lin"]);
+      return { first, migrated, model, opening, restored };
+    })()
+  `, context);
+  assert.equal(result.opening, true);
+  assert.equal(result.restored, true);
+  assert.doesNotMatch(result.first, /模型回复/);
+  assert.doesNotMatch(result.migrated, /模型回复/);
+  assert.match(result.model, /模型回复/);
+});
+
 test("chapter entry renders the stage card and openingLine instead of the legacy static greeting", async () => {
   const context = await createPrototype();
   const result = vm.runInContext(`

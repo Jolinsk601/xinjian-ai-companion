@@ -174,7 +174,12 @@ const Views = {
     const ch = chId ? Store.chapter(chId) : null;
     if (ch && ch.openingLine) Store.startChapterScene(ch);
     const allMsgs = Store.chat(id);
-    if (!allMsgs.some(m => m.role === "char" && (id !== "lin" || (m.chapterId || "") === (chId || ""))) && !(ch && ch.openingLine)) Store.addMessage(id, "char", c.greeting);
+    if (!allMsgs.some(m => m.role === "char" && (id !== "lin" || (m.chapterId || "") === (chId || ""))) && !(ch && ch.openingLine)) Store.addMessage(id, "char", c.greeting, chId || "", true);
+    const oldGreetings = allMsgs.filter(m => m.role === "char" && m.text === c.greeting && !m.opening);
+    if (oldGreetings.length) {
+      oldGreetings.forEach(m => { m.opening = true; });
+      Store.save();
+    }
     const msgs = id === "lin" ? allMsgs.filter(m => (m.chapterId || "") === (chId || "")) : allMsgs;
     const quota = Store.quotaInfo();
     const canSend = quota.remaining > 0;

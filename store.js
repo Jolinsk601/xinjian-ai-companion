@@ -398,7 +398,7 @@ const Store = {
     return this.memoryCategoryLabels[category] || "手动备注";
   },
   chat(charId) { return this.state.chats[charId] || (this.state.chats[charId] = []); },
-  addMessage(charId, role, text, chapterId = this.state.currentChapter[charId] || "") { this.chat(charId).push({ role, text, chapterId, ts: Date.now() }); this.save(); },
+  addMessage(charId, role, text, chapterId = this.state.currentChapter[charId] || "", opening = false) { this.chat(charId).push({ role, text, chapterId, opening, ts: Date.now() }); this.save(); },
   suggestionKey(text) { return String(text || "").trim().toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, ""); },
   chapterSuggestions(charId, chapter) {
     const sent = new Set(this.chat(charId).filter(m => m.role === "user").map(m => this.suggestionKey(m.text)).filter(Boolean));
