@@ -420,7 +420,14 @@ const App = {
         Store.state.world = body.world || { events: [] };
         Store.state.storyEntitlement = body.entitlement || null;
         for (const id of ["lin-1", "lin-2", "lin-3"]) {
-          const eligible = Boolean(body.completions?.[id]?.eligible);
+          let eligible = Boolean(body.completions?.[id]?.eligible);
+          if (body.story?.[id]?.completed && !eligible) {
+            const completion = await fetch("/api/chapter/complete", {
+              method: "POST", headers: { "content-type": "application/json" },
+              body: JSON.stringify({ chapterId: id, readSeconds: Store.progress(id).readSeconds || 0 })
+            });
+            if (completion.ok) eligible = Boolean((await completion.json()).eligible);
+          }
           Store.state.completed[id] = eligible;
           Store.progress(id).eligible = eligible;
         }
