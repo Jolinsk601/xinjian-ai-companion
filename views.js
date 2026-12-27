@@ -123,7 +123,7 @@ const Views = {
           const unlocked = Store.isUnlocked(ch);
           const done = Store.state.completed[ch.id];
           const previous = Store.previousChapter(ch);
-          const ready = !ch.id.startsWith("lin-") || !previous || Store.state.completed[previous.id];
+          const ready = !Store.isLinStoryChapter(ch) || !previous || Store.state.completed[previous.id];
           const status = done ? '<span class="done">已达标</span>' : !ready ? '<span class="lock">先完成上一章</span>' : unlocked ? '<span class="done">可阅读</span>' : `<span class="lock">🪙 ${ch.price} 解锁</span>`;
           return `<div class="chapter" data-act="open-chapter" data-id="${ch.id}" style="cursor:pointer">
             <div><b>第 ${ch.no} 章 · ${esc(ch.title)}</b><div class="muted">${ch.price === 0 ? "免费" : "付费章节"}</div></div>
@@ -147,11 +147,11 @@ const Views = {
     if (!ch) return `<p>章节不存在。</p>`;
     const c = Store.character(ch.charId);
     const previous = Store.previousChapter(ch);
-    if (ch.id.startsWith("lin-") && previous && !Store.state.completed[previous.id]) return `<p>请先完成上一章，再来体验这一次相遇。</p><a class="btn" href="#/character/${c.id}">返回</a>`;
+    if (Store.isLinStoryChapter(ch) && previous && !Store.state.completed[previous.id]) return `<p>请先完成上一章，再来体验这一次相遇。</p><a class="btn" href="#/character/${c.id}">返回</a>`;
     if (!Store.isUnlocked(ch)) return `<p>该章节尚未解锁。</p><a class="btn" href="#/character/${c.id}">返回</a>`;
     const progress = Store.progress(ch.id);
     const minRead = RuntimeConfig.values.minReadSeconds;
-    const readReady = ch.id.startsWith("lin-") || progress.readSeconds >= minRead;
+    const readReady = Store.isLinStoryChapter(ch) || progress.readSeconds >= minRead;
     return `
       <a class="muted" href="#/character/${c.id}">← ${esc(c.name)}</a>
       <h1>第 ${ch.no} 章 · ${esc(ch.title)}</h1>
@@ -161,7 +161,7 @@ const Views = {
         : `<div class="scene narration">${esc(s.text)}</div>`).join("")}
       <div class="card tint" style="margin-top:16px">
         <p><b>章末互动目标：</b>${esc(ch.goal ? ch.goal.prompt : "与角色完成有效互动")}</p>
-        ${ch.id.startsWith("lin-") ? '<p class="muted">读完即可进入互动；安静、拒绝和离开都是有效选择。</p>' : `<p class="muted" id="readProgress">有效阅读 ${Math.min(progress.readSeconds, minRead)} / ${minRead} 秒${readReady ? " · 已达标" : ""}</p><div class="read-bar"><span id="readBarFill" style="width:${Math.min(100, Math.round((Math.min(progress.readSeconds, minRead) / Math.max(1, minRead)) * 100))}%"></span></div>`}
+        ${Store.isLinStoryChapter(ch) ? '<p class="muted">读完即可进入互动；安静、拒绝和离开都是有效选择。</p>' : `<p class="muted" id="readProgress">有效阅读 ${Math.min(progress.readSeconds, minRead)} / ${minRead} 秒${readReady ? " · 已达标" : ""}</p><div class="read-bar"><span id="readBarFill" style="width:${Math.min(100, Math.round((Math.min(progress.readSeconds, minRead) / Math.max(1, minRead)) * 100))}%"></span></div>`}
         <button class="btn block" id="enterChapterChat" data-act="finish-chapter" data-id="${ch.id}" ${readReady ? "" : "disabled"}>${readReady ? `进入这一幕，和 ${esc(c.name)} 对话` : `继续阅读，还需 ${minRead - progress.readSeconds} 秒`}</button>
       </div>`;
   },
@@ -232,7 +232,7 @@ const Views = {
       <p class="fold-text">这一幕的故事已足够完整。你可以继续留在这里多聊几句，或翻开下一封信。</p>
       <div class="fold-actions">
         <button class="btn sm ghost" type="button" data-act="stay-chapter" data-id="${ch.id}">继续留在这幕</button>
-        ${nextCh && ch.id.startsWith("lin-")
+        ${nextCh && Store.isLinStoryChapter(ch)
           ? `<a class="btn sm" href="#/character/${ch.charId}">结束这次来店，下次再见</a>`
           : nextCh
             ? `<button class="btn sm" type="button" data-act="open-chapter" data-id="${nextCh.id}">前往第 ${nextCh.no} 章 →</button>`

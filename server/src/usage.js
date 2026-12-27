@@ -1,5 +1,5 @@
 const { GOALS } = require("./chapter-validation");
-const { STORY_VERSION, chooseStory, storyView, startStory, worldView } = require("./story");
+const { STORY_VERSION, STORY_OPTIONS, chooseStory, storyView, startStory, worldView } = require("./story");
 const { shanghaiDay } = require("./events");
 
 const USAGE_FILE = "usage.json";
@@ -220,8 +220,8 @@ function createUsageStore(storage, options = {}) {
       goalMet: Boolean(evaluation.goalMet),
       validTurns: Number(evaluation.validTurns) || 0,
       readSeconds: Number(evaluation.readSeconds) || 0,
-      completedAt: chapterId.startsWith("lin-") && existing?.storyVersion !== STORY_VERSION ? Date.now() : existing ? existing.completedAt : Date.now(),
-      ...(chapterId.startsWith("lin-") ? { storyVersion: STORY_VERSION } : {})
+      completedAt: Object.hasOwn(STORY_OPTIONS, chapterId) && existing?.storyVersion !== STORY_VERSION ? Date.now() : existing ? existing.completedAt : Date.now(),
+      ...(Object.hasOwn(STORY_OPTIONS, chapterId) ? { storyVersion: STORY_VERSION } : {})
     };
     usage.chapterCompletions[clientId][chapterId] = record;
     usage.updatedAt = Date.now();

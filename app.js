@@ -125,7 +125,7 @@ const App = {
     const button = $("#enterChapterChat");
     if (label) label.textContent = `有效阅读 ${Math.min(seconds, minRead)} / ${minRead} 秒${seconds >= minRead ? " · 已达标" : ""}`;
     if (bar) bar.style.width = `${Math.min(100, Math.round((Math.min(seconds, minRead) / Math.max(1, minRead)) * 100))}%`;
-    if (button && !ch.id.startsWith("lin-")) {
+    if (button && !Store.isLinStoryChapter(ch)) {
       button.disabled = seconds < minRead;
       button.textContent = seconds >= minRead ? `进入这一幕，和 ${Store.character(ch.charId).name} 对话` : `继续阅读，还需 ${minRead - seconds} 秒`;
     }
@@ -191,7 +191,7 @@ const App = {
       if (r.fallback) Store.track("fallback_demo_turn", { charId, chapterId, source: r.fallbackReason || "unknown" });
       // 服务端在回复后异步抽取记忆；稍后刷新本地展示，不阻塞首字/回复。
       setTimeout(() => { this.refreshCharMemories(charId).catch(() => {}); }, 600);
-      if (chapter && (!r.fallback || !chapter.id.startsWith("lin-"))) {
+      if (chapter && (!r.fallback || !Store.isLinStoryChapter(chapter))) {
         Store.recordChapterTurn(chapter, text);
         await this.verifyChapter(chapter);
       }
@@ -503,7 +503,7 @@ const App = {
     if (previous && !Store.state.completed[previous.id]) {
       const progress = Store.progress(previous.id);
       this.modal(`<h3>请先完成上一章互动</h3>
-        <p class="soft">第 ${previous.no} 章还未完成${previous.id.startsWith("lin-") ? "实际剧情选择；拒绝或离开同样可以收束这一章" : `：阅读至少 ${RuntimeConfig.values.minReadSeconds} 秒，并完成章节目标或 ${RuntimeConfig.values.minValidTurns} 轮有效对话`}。</p>
+        <p class="soft">第 ${previous.no} 章还未完成${Store.isLinStoryChapter(previous) ? "实际剧情选择；拒绝或离开同样可以收束这一章" : `：阅读至少 ${RuntimeConfig.values.minReadSeconds} 秒，并完成章节目标或 ${RuntimeConfig.values.minValidTurns} 轮有效对话`}。</p>
         <div class="pill-note">当前：阅读 ${progress.readSeconds} 秒 · 有效对话 ${progress.validTurns} 轮${progress.goalMet ? " · 目标已达成" : ""}</div>
         <div class="row" style="margin-top:16px"><a class="btn" href="#/chapter/${previous.id}" data-act="close">继续上一章</a><button class="btn ghost" data-act="close">稍后再说</button></div>`);
       return;
@@ -586,8 +586,8 @@ const App = {
         }
         case "finish-chapter": {
           const ch = Store.chapter(id);
-          if (!ch.id.startsWith("lin-") && Store.progress(ch.id).readSeconds < RuntimeConfig.values.minReadSeconds) { this.toast("请先完成有效阅读时间"); break; }
-          if (ch.id.startsWith("lin-")) {
+          if (!Store.isLinStoryChapter(ch) && Store.progress(ch.id).readSeconds < RuntimeConfig.values.minReadSeconds) { this.toast("请先完成有效阅读时间"); break; }
+          if (Store.isLinStoryChapter(ch)) {
             try {
               const response = await fetch("/api/story/visit", {
                 method: "POST", headers: { "content-type": "application/json" },

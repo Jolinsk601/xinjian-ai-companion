@@ -7,7 +7,7 @@ const { SEED_CHAPTER_CHAR, evaluateChapter } = require("./src/chapter-validation
 const { createStorage } = require("./src/storage");
 const { createEventStore } = require("./src/events");
 const { createUsageStore } = require("./src/usage");
-const { enforceBoundary, proposeStoryChoice } = require("./src/story");
+const { STORY_OPTIONS, enforceBoundary, proposeStoryChoice } = require("./src/story");
 const { buildDashboard, verifyAdminAccess } = require("./src/dashboard");
 const {
   createMemoryStore,
@@ -776,7 +776,7 @@ function createAppServer(options = {}) {
         const messages = validateMessages(body.messages);
         const charId = String(body && body.charId || "").trim().slice(0, 80);
         const chapterId = String(body && body.chapterId || "").trim().slice(0, 80);
-        if (chapterId.startsWith("lin-") && charId !== "lin") {
+        if (Object.hasOwn(STORY_OPTIONS, chapterId) && charId !== "lin") {
           throw Object.assign(new Error("章节角色不匹配"), { status: 400, code: "story_character_mismatch" });
         }
         if ((chapterId === "lin-2" || chapterId === "lin-3") && !usageStore.getStory(clientId, chapterId)?.startedAt) {
@@ -902,7 +902,7 @@ function createAppServer(options = {}) {
             model: connection.model,
             text: boundaryReply || parsedReply.reply || "……",
             suggestions: boundaryReply ? ["想安静坐会儿", "先聊点别的", "今天先走了"] : suggestions,
-            ...(chapterId.startsWith("lin-") ? { storyProposal: proposeStoryChoice(usageStore.getStory(clientId), chapterId, userMessages.at(-1)?.content) } : {}),
+            ...(Object.hasOwn(STORY_OPTIONS, chapterId) ? { storyProposal: proposeStoryChoice(usageStore.getStory(clientId), chapterId, userMessages.at(-1)?.content) } : {}),
             usage: result.usage,
             quota: {
               used: quota.used,

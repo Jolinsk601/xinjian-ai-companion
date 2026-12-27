@@ -152,6 +152,26 @@ test("story and daily views keep separate histories and require intent confirmat
   assert.match(result.daily, /我今天上班很忙/);
   assert.equal(result.storyChapter, "lin-1");
   assert.equal(result.dailyChapter, "");
+  assert.equal(vm.runInContext('Store.isLinStoryChapter("lin-1")', context), true);
+  assert.equal(vm.runInContext('Store.isLinStoryChapter("lin-1740000000")', context), false);
+});
+
+test("a published custom Lin chapter does not require the built-in story visit route", async () => {
+  await withServer(async baseUrl => {
+    const headers = { "content-type": "application/json", cookie: cookie("client_lin_custom") };
+    const chapterId = "lin-private-custom";
+    const custom = await fetch(`${baseUrl}/api/custom-chapters`, {
+      method: "POST", headers, body: JSON.stringify({ chapterId, charId: "lin", no: 4, title: "新写的章节", price: 0,
+        goal: { prompt: "告诉林晏自己的近况", keywords: ["近况"] } })
+    });
+    assert.equal(custom.status, 200);
+    const chat = await fetch(`${baseUrl}/api/chat`, {
+      method: "POST", headers, body: JSON.stringify({ charId: "lin", chapterId,
+        messages: [{ role: "user", content: "我想说说近况" }] })
+    });
+    assert.equal(chat.status, 200);
+    assert.equal((await chat.json()).storyProposal, undefined);
+  });
 });
 
 test("old demo choices and completions cannot unlock the new chapters; deletion clears archived data", async () => {
