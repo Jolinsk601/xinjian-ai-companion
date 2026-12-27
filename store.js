@@ -192,8 +192,12 @@ const Store = {
   wantsFreeChat(text) {
     const value = String(text || "");
     if (/(?:不想|不要|别再|不愿).{0,8}(?:聊剧情|聊这章|继续剧情)/.test(value)) return true;
-    return value.split(/[，。！？；,;]|但是|但/).some(part =>
-      /自由聊(?:天|聊)?/.test(part) && !/(?:不想|不要|不愿|别|不需要).{0,8}自由聊/.test(part));
+    return value.split(/[，。！？；,;]|但是|但/).some(part => {
+      const index = part.indexOf("自由聊");
+      if (index < 0) return false;
+      const intents = [...part.slice(0, index).matchAll(/不想要|不需要|不想|不要|不愿|别|只想|想|要/g)];
+      return !["不想要", "不需要", "不想", "不要", "不愿", "别"].includes(intents.at(-1)?.[0]);
+    });
   },
   isUnlocked(ch) { return ch.price === 0 || !!this.state.unlocked[ch.id]; },
 
