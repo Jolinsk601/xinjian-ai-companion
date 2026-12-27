@@ -161,7 +161,7 @@ function proposeStoryChoice(state, chapterId, text) {
         ["talk_today", /(?:想说说今天|想聊聊今天|今天有点|今天很)/]
       ],
       [
-        ["decline_umbrella", /(?:不借伞|不用伞|不要伞|不想借伞)/],
+        ["decline_umbrella", /(?:不(?:想|要|用)?借(?:我|把)?伞|(?:不用|不要|不想要|不需要).{0,3}伞|别.{0,2}借(?:把)?伞)/],
         ["borrow_umbrella", /(?:想借(?:把)?伞|借(?:我|把)?伞|我要借伞)/],
         ["defer_umbrella", /(?:再看看|再想想|先不决定)/],
         ["leave_without_umbrella", /^(?:我|今天)?(?:先走|走了|要走)/]
@@ -184,8 +184,8 @@ function proposeStoryChoice(state, chapterId, text) {
     ],
     "lin-3": [
       [
-        ["come_another_day", /(?:改天再聊|下次再聊|今天不留)/],
-        ["leave_at_closing", /^(?:我|今天)?(?:先走|走了|要走)/],
+        ["come_another_day", /(?:改天再聊|下次再聊)/],
+        ["leave_at_closing", /(?:不想再坐(?:十分钟|一会儿)|别再坐|今天不留)|^(?:我|今天)?(?:先走|走了|要走)/],
         ["stay_ten_minutes", /(?:再坐十分钟|坐一会儿|我留下)/]
       ],
       [

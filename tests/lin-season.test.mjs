@@ -42,6 +42,8 @@ test("all three Lin chapters have explicit refusals and mutually exclusive outco
   assert.equal(state["lin-1"].visitOrdinal, 1);
   state["lin-1"] = chooseStory(state, "lin-1", "sit_quietly", 110).chapter;
   assert.equal(proposeStoryChoice(state, "lin-1", "不借伞，谢谢")?.choiceId, "decline_umbrella");
+  assert.equal(proposeStoryChoice(state, "lin-1", "我不想借把伞")?.choiceId, "decline_umbrella");
+  assert.equal(proposeStoryChoice(state, "lin-1", "别借伞")?.choiceId, "decline_umbrella");
   assert.equal(proposeStoryChoice(state, "lin-1", "我不要喝热可可"), null);
   state["lin-1"] = chooseStory(state, "lin-1", "decline_umbrella", 120).chapter;
   assert.equal(state["lin-1"].completed, true);
@@ -51,6 +53,7 @@ test("all three Lin chapters have explicit refusals and mutually exclusive outco
   assert.equal(proposeStoryChoice(state, "lin-2", "不想吃鸡汤面")?.choiceId, "no_food");
   state["lin-2"] = chooseStory(state, "lin-2", "no_food", 150).chapter;
   state["lin-3"] = startStory(state, "lin-3", 160);
+  assert.equal(proposeStoryChoice(state, "lin-3", "我不想再坐十分钟")?.choiceId, "leave_at_closing");
   state["lin-3"] = chooseStory(state, "lin-3", "come_another_day", 170).chapter;
   assert.equal(state["lin-3"].completed, true);
   assert.equal(state["lin-3"].decisions.includes("stay_ten_minutes"), false);
