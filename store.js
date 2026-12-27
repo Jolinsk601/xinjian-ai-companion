@@ -194,7 +194,7 @@ const Store = {
     if (/(?:不想|不要|别再|不愿).{0,8}(?:聊剧情|聊这章|继续剧情)/.test(value)) return true;
     return value.split(/[，。！？；,;]|但是|但/).some(part => {
       const index = part.indexOf("自由聊");
-      if (index < 0 || /自由聊(?:天|聊)?.{0,6}(?:不想|不要|不愿|不需要|不了|算了)[了吧呀啊呢]*\s*$/.test(part)) return false;
+      if (index < 0 || /自由聊(?:天|聊)?.{0,6}(?:(?<!想)不想|不要|不愿|不需要|不了|算了)[了吧呀啊呢]*\s*$/.test(part)) return false;
       const intents = [...part.slice(0, index).matchAll(/不想要|不需要|不想|不要|不愿|别|只想|想|要/g)];
       return !["不想要", "不需要", "不想", "不要", "不愿", "别"].includes(intents.at(-1)?.[0]);
     });
