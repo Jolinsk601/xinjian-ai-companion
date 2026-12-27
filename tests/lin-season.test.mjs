@@ -180,6 +180,9 @@ test("story and daily views keep separate histories and require intent confirmat
   assert.equal(vm.runInContext('Store.wantsFreeChat("我们自由聊聊")', context), true);
   assert.equal(vm.runInContext('Store.wantsFreeChat("我不想自由聊天，想安静坐会儿")', context), false);
   assert.equal(vm.runInContext('Store.wantsFreeChat("不要自由聊天，换个话题")', context), false);
+  assert.equal(vm.runInContext('Store.wantsFreeChat("我想和你自由聊天")', context), true);
+  assert.equal(vm.runInContext('Store.wantsFreeChat("不要聊剧情，自由聊天吧")', context), true);
+  assert.equal(vm.runInContext('Store.wantsFreeChat("我不想和你自由聊天")', context), false);
   assert.equal(vm.runInContext('Store.wantsFreeChat("我不想继续剧情")', context), true);
 });
 
