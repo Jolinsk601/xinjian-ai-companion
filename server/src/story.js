@@ -205,8 +205,8 @@ function proposeStoryChoice(state, chapterId, text) {
 
 function enforceBoundary(userText, reply) {
   const text = String(userText || "");
-  if (!/(?:不想|不要|别|不愿|不喝|不吃|不点).{0,12}(?:喝|吃|点|饮品|酒|咖啡|热可可|食物|菜|汤)|(?:不喝|不吃|不点)(?:了|东西|任何东西)?/.test(text)) return null;
-  if (!/(?:端|递|送|盛|做好|推到|放在.{0,6}面前).{0,18}(?:杯|热可可|咖啡|酒|汤|菜|面|饮品|食物)/.test(String(reply || ""))) return null;
+  if (!/(?:不想|不要|不用|不需要|别|不愿|不喝|不吃|不点).{0,12}(?:喝|吃|点|饮品|酒|咖啡|热可可|食物|菜|汤)|(?:不喝|不吃|不点)(?:了|东西|任何东西)?/.test(text)) return null;
+  if (!/(?:端|递|送|盛|做好|推到|拿来|给|放到|放在.{0,6}面前).{0,18}(?:杯|热可可|咖啡|酒|汤|菜|面|饮品|食物)/.test(String(reply || ""))) return null;
   return "（停下手里的动作）好，不替你安排。想坐着、聊别的或先走，都由你。";
 }
 

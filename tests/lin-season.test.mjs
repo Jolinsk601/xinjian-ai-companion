@@ -57,6 +57,7 @@ test("all three Lin chapters have explicit refusals and mutually exclusive outco
   assert.deepEqual(storyView("lin-3", state).options, []);
   assert.equal(STORY_OPTIONS["lin-3"].length, 2);
   assert.match(enforceBoundary("我不要喝东西", "（端来一杯热可可）给你"), /不替你安排/);
+  assert.match(enforceBoundary("不用喝东西", "给你一杯咖啡"), /不替你安排/);
 });
 
 test("Lin independently shops after the next open night and never fabricates shared events", () => {
