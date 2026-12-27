@@ -74,7 +74,7 @@ const Views = {
         const dailyLast = c.id === "lin" ? Store.chat(c.id).filter(m => !m.chapterId && (m.role === "user" || m.role === "char")).at(-1) : null;
         const preview = c.id === "lin" ? (dailyLast?.text || "看看林晏的日常") : item.lastMsg ? item.lastMsg.text : "点击开始对话";
         const timeStr = item.lastTs ? fmtDate(item.lastTs) : "";
-        const chLabel = c.id === "lin" ? "日常聊天" : item.currentChapter ? `第 ${item.currentChapter.no} 章 · ${esc(item.currentChapter.title)}` : "自由聊天";
+        const chLabel = c.id === "lin" ? "日常消息" : item.currentChapter ? `第 ${item.currentChapter.no} 章 · ${esc(item.currentChapter.title)}` : "自由聊天";
         const progressText = item.totalChapters ? `已通 ${item.completedCount}/${item.totalChapters} 章` : "";
         return `<a class="card msg-item" href="#/chat/${c.id}${c.id === "lin" ? "?mode=daily" : ""}">
           ${avatar(c)}
@@ -110,7 +110,7 @@ const Views = {
         <p class="soft">${esc(c.tagline)}</p>
         <div>${c.tags.map(t => `<span class="tag">${esc(t)}</span>`).join("")}</div>
         <div class="row" style="justify-content:center;margin-top:8px">
-          <a class="btn" href="#/chat/${c.id}${id === "lin" ? "?mode=daily" : ""}">自由聊天</a>
+          <a class="btn" href="#/chat/${c.id}${id === "lin" ? "?mode=daily" : ""}">${id === "lin" ? "发条日常消息" : "自由聊天"}</a>
           <a class="btn ghost" href="#/memory/${c.id}">TA 记得的事</a>
         </div>
       </div>

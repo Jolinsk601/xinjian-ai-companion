@@ -84,6 +84,7 @@ test("daily chat remembers confirmed shared events without advancing chapter nod
   assert.match(prompt, /用户没有确认任何菜/);
   assert.match(prompt, /独自去了菜市场/);
   assert.doesNotMatch(prompt, /【当前剧情节点】/);
+  assert.match(prompt, /在店外发来的站内消息，不算一次来店/);
   assert.doesNotMatch(prompt, /遗信|纸条/);
 });
 
