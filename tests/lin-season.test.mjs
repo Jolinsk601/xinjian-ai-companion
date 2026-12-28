@@ -113,7 +113,7 @@ test("Lin daily messages use Shanghai shop time, not the chapter scene or the se
     messages: [{ role: "user", content: "今天店里有什么新鲜事？" }]
   }).messages[0].content;
   const morning = promptAt("2026-12-28T03:49:00Z");
-  assert.match(morning, /上海时间 2026-12-28 11:49，店面休息或备餐中；今晚夜食休息/);
+  assert.match(morning, /UTC\+8 2026-12-28 11:49，店面休息或备餐中；今晚夜食休息/);
   assert.match(morning, /往事说清是昨晚还是更早/);
   assert.match(morning, /尚未到的时段只能说计划/);
   assert.match(morning, /没有新事件就聊当下/);
@@ -132,7 +132,7 @@ test("daily context dates independent events and excludes future ones even with 
     charId: "lin", storyState: { ...state, world }, now: Date.parse("2026-12-31T03:49:00Z"),
     messages: [{ role: "user", content: "今天店里有什么新鲜事？" }]
   }).messages[0].content;
-  assert.match(prompt, /上海时间 2026-12-31 11:49/);
+  assert.match(prompt, /UTC\+8 2026-12-31 11:49/);
   assert.match(prompt, /2026-12-30 16:00：林晏独自去市场/);
   assert.match(prompt, /这些不是与用户共同发生的事/);
   assert.doesNotMatch(prompt, /重新写了夜食菜单/);
@@ -162,7 +162,7 @@ test("daily chat sends server shop time to the provider without starting the thi
     });
     assert.equal(chat.storyProposal, undefined);
     const system = calls[0].messages[0].content;
-    assert.match(system, /【店铺当地时间】上海时间 \d{4}-\d{2}-\d{2} \d{2}:\d{2}/);
+    assert.match(system, /【店铺当地时间】UTC\+8 \d{4}-\d{2}-\d{2} \d{2}:\d{2}/);
     assert.doesNotMatch(system, /1970-01-01|伪造营业状态|【当前剧情节点】/);
     assert.deepEqual(story(), before);
   }, { calls });
