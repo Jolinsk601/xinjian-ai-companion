@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import { mkdtempSync, rmSync, readFileSync, writeFileSync } from "node:fs";
+import { request } from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -457,6 +459,132 @@ test("deleting one client's events preserves another client's queued append", as
   }
 });
 
+test("deletion rejects late bodies across account writes without waiting for uploads", { timeout: 5000 }, async () => {
+  const calls = [];
+  const srv = await startServer({ fetchImpl: okProvider(calls), config: { memberRedemptionCodes: ["TEST-MEMBER-01"] } });
+  const clientId = "client_late_body";
+  const headers = { "content-type": "application/json", cookie: testCookie(clientId) };
+  const writes = [
+    ["/api/story/visit", { chapterId: "lin-1" }],
+    ["/api/custom-chapters", { chapterId: "u100-1", charId: "u100", no: 1, title: "天台", goal: { prompt: "看星星", keywords: ["星星"] } }],
+    ["/api/story/unlock", { chapterId: "lin-2" }],
+    ["/api/story", { chapterId: "lin-1", choiceId: "leave_early" }],
+    ["/api/chapter/complete", { chapterId: "lin-1" }],
+    ["/api/events", { type: "visit" }],
+    ["/api/membership/redeem", { code: "TEST-MEMBER-01" }],
+    ["/api/memory", { charId: "lin", category: "manual", text: "晚到的记忆" }],
+    ["/api/memory/profile", { charId: "lin", patch: { nickname: "阿雪" } }, "PATCH"],
+    ["/api/memory/mem_01", { text: "修改" }, "PATCH"],
+    ["/api/chat", { charId: "lin", messages: [{ role: "user", content: "你好" }] }]
+  ];
+  const pending = [];
+  try {
+    for (const [path, body, method = "POST"] of writes) {
+      const arrived = once(srv.server, "request");
+      const req = request(srv.baseUrl + path, { method, headers });
+      pending.push({ req, body, path, response: once(req, "response") });
+      req.write("{");
+      await arrived;
+    }
+    assert.equal((await fetch(`${srv.baseUrl}/api/account/data`, { method: "DELETE", headers })).status, 200);
+    const results = await Promise.all(pending.map(async ({ req, body, path, response }) => {
+      req.end(JSON.stringify(body).slice(1));
+      const [res] = await response;
+      res.resume();
+      return [path, res.statusCode];
+    }));
+    assert.deepEqual(results, writes.map(([path]) => [path, 401]));
+    assert.equal(calls.length, 0);
+    assert.equal(srv.server.locals.usageStore.getGlobalDailyUsed(), 0);
+    for (const file of ["usage.json", "custom-chapters.json", "memories.json", "membership.json", "events.jsonl"]) {
+      for (const suffix of ["", ".bak"]) {
+        assert.ok(!readFileSync(join(srv.dataDir, file + suffix), "utf8").includes(clientId), file + suffix);
+      }
+    }
+  } finally {
+    for (const { req } of pending) req.destroy();
+    await srv.close(); srv.cleanup();
+  }
+});
+
+test("deletion drains admitted event batches and blocks new writes only for that account", { timeout: 5000 }, async () => {
+  const srv = await startServer();
+  const { storage, eventStore, memoryStore } = srv.server.locals;
+  const clientId = "client_batch_delete";
+  const headers = { "content-type": "application/json", cookie: testCookie(clientId) };
+  let entered, release;
+  const started = new Promise(resolve => { entered = resolve; });
+  const wait = new Promise(resolve => { release = resolve; });
+  const append = storage.appendJsonl;
+  const order = [];
+  storage.appendJsonl = async (name, event) => {
+    await append(name, event);
+    if (event.clientId !== clientId) return;
+    order.push(event.type);
+    if (order.length === 1) { entered(); await wait; }
+  };
+  const remove = memoryStore.deleteClient;
+  memoryStore.deleteClient = id => { order.push("delete"); return remove(id); };
+  try {
+    const events = fetch(`${srv.baseUrl}/api/events`, {
+      method: "POST", headers, body: JSON.stringify({ events: [{ type: "visit" }, { type: "chat_enter" }] })
+    });
+    await started;
+    const arrived = once(srv.server, "request");
+    const deletion = fetch(`${srv.baseUrl}/api/account/data`, { method: "DELETE", headers });
+    await arrived;
+    const visit = cookie => fetch(`${srv.baseUrl}/api/story/visit`, {
+      method: "POST", headers: { ...headers, cookie }, body: JSON.stringify({ chapterId: "lin-1" })
+    });
+    assert.equal((await visit(headers.cookie)).status, 401);
+    assert.equal((await visit(testCookie("client_other_batch"))).status, 200);
+    release();
+    assert.equal((await events).status, 200);
+    assert.equal((await deletion).status, 200);
+    assert.deepEqual(order, ["visit", "chat_enter", "delete"]);
+    assert.equal((await visit(headers.cookie)).status, 401);
+    assert.ok(!eventStore.readAll().some(event => event.clientId === clientId));
+  } finally {
+    release();
+    await srv.close(); srv.cleanup();
+  }
+});
+
+test("deleting during quota reservation cancels the unsent chat without charging the platform", { timeout: 5000 }, async () => {
+  const calls = [];
+  const srv = await startServer({ fetchImpl: okProvider(calls) });
+  const { usageStore } = srv.server.locals;
+  const reserve = usageStore.consumeDailyQuota;
+  let entered, release;
+  const started = new Promise(resolve => { entered = resolve; });
+  const wait = new Promise(resolve => { release = resolve; });
+  usageStore.consumeDailyQuota = async (...args) => {
+    const quota = await reserve(...args);
+    entered();
+    await wait;
+    return quota;
+  };
+  try {
+    const headers = { "content-type": "application/json", cookie: testCookie("client_pending_quota") };
+    const chat = fetch(`${srv.baseUrl}/api/chat`, {
+      method: "POST", headers,
+      body: JSON.stringify({ charId: "lin", messages: [{ role: "user", content: "你好" }] })
+    });
+    await started;
+    const arrived = once(srv.server, "request");
+    const deletion = fetch(`${srv.baseUrl}/api/account/data`, { method: "DELETE", headers });
+    await arrived;
+    release();
+    assert.equal((await chat).status, 401);
+    assert.equal((await deletion).status, 200);
+    assert.equal(calls.length, 0);
+    assert.equal(usageStore.getGlobalDailyUsed(), 0);
+  } finally {
+    release();
+    await srv.close(); srv.cleanup();
+  }
+});
+
 test("a pending model reply cannot restore data after account deletion", async () => {
   let entered;
   let release;
@@ -481,6 +609,7 @@ test("a pending model reply cannot restore data after account deletion", async (
     assert.equal(deleted.status, 200);
     release();
     assert.equal((await pending).status, 401);
+    assert.equal(srv.server.locals.usageStore.getGlobalDailyUsed(), 1);
     await srv.server.locals.waitForMemoryTasks();
     const memory = readFileSync(join(srv.dataDir, "memories.json"), "utf8");
     const events = readFileSync(join(srv.dataDir, "events.jsonl"), "utf8");
