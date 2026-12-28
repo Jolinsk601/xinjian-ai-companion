@@ -71,11 +71,12 @@ const Views = {
       <h1>消息</h1>
       ${list.length ? list.map(item => {
         const c = item.character;
-        const preview = item.lastMsg ? item.lastMsg.text : "点击开始对话";
+        const dailyLast = c.id === "lin" ? Store.chat(c.id).filter(m => !m.chapterId && (m.role === "user" || m.role === "char")).at(-1) : null;
+        const preview = c.id === "lin" ? (dailyLast?.text || "看看林晏的日常") : item.lastMsg ? item.lastMsg.text : "点击开始对话";
         const timeStr = item.lastTs ? fmtDate(item.lastTs) : "";
-        const chLabel = item.currentChapter ? `第 ${item.currentChapter.no} 章 · ${esc(item.currentChapter.title)}` : "自由聊天";
+        const chLabel = c.id === "lin" ? "日常消息" : item.currentChapter ? `第 ${item.currentChapter.no} 章 · ${esc(item.currentChapter.title)}` : "自由聊天";
         const progressText = item.totalChapters ? `已通 ${item.completedCount}/${item.totalChapters} 章` : "";
-        return `<a class="card msg-item" href="#/chat/${c.id}">
+        return `<a class="card msg-item" href="#/chat/${c.id}${c.id === "lin" ? "?mode=daily" : ""}">
           ${avatar(c)}
           <div class="msg-meta">
             <div class="row between">
@@ -109,17 +110,21 @@ const Views = {
         <p class="soft">${esc(c.tagline)}</p>
         <div>${c.tags.map(t => `<span class="tag">${esc(t)}</span>`).join("")}</div>
         <div class="row" style="justify-content:center;margin-top:8px">
-          <a class="btn" href="#/chat/${c.id}">自由聊天</a>
+          <a class="btn" href="#/chat/${c.id}${id === "lin" ? "?mode=daily" : ""}">${id === "lin" ? "发条日常消息" : "自由聊天"}</a>
           <a class="btn ghost" href="#/memory/${c.id}">TA 记得的事</a>
         </div>
       </div>
 
+      ${id === "lin" && Store.state.legacyLinChat ? '<div class="pill-note">旧内测剧情与对话已保留在“导出聊天记录”中；新故事从第一次真实相遇重新开始，不继承旧饮品与遗信样板。</div>' : ""}
+      ${id === "lin" ? `<h2>这家店的近况</h2><div class="card"><b>${esc(Store.state.world?.status || "林晏有自己的营业与休息时间")}</b><p class="muted">白天周禾照看咖啡馆，夜里林晏做热饭。</p>${(Store.state.world?.events || []).slice(-2).map(event => `<p>${esc(event.text)}</p>`).join("") || '<p class="muted">目前没有新的店内事件。</p>'}</div>` : ""}
       <h2>主线章节</h2>
       <div class="card">
         ${chs.map(ch => {
           const unlocked = Store.isUnlocked(ch);
           const done = Store.state.completed[ch.id];
-          const status = done ? '<span class="done">已达标</span>' : unlocked ? '<span class="done">可阅读</span>' : `<span class="lock">🪙 ${ch.price} 解锁</span>`;
+          const previous = Store.previousChapter(ch);
+          const ready = !Store.isLinStoryChapter(ch) || !previous || Store.state.completed[previous.id];
+          const status = done ? '<span class="done">已达标</span>' : !ready ? '<span class="lock">先完成上一章</span>' : unlocked ? '<span class="done">可阅读</span>' : `<span class="lock">🪙 ${ch.price} 解锁</span>`;
           return `<div class="chapter" data-act="open-chapter" data-id="${ch.id}" style="cursor:pointer">
             <div><b>第 ${ch.no} 章 · ${esc(ch.title)}</b><div class="muted">${ch.price === 0 ? "免费" : "付费章节"}</div></div>
             ${status}
@@ -132,10 +137,7 @@ const Views = {
         <div class="row between">
           <div><b>✍️ ${esc(cr.name)}</b><div class="muted">${esc(cr.bio)}</div></div>
         </div>
-        <div class="pill-note" style="margin:12px 0">应援会把 ${Math.round(SEED.pricing.split.support * 100)}% 的金额分给创作者，支持 TA 继续更新故事。应援不会改变角色对你的态度。</div>
-        ${supporting
-          ? `<button class="btn block dark" disabled>本月已应援 · 有效期至 ${fmtDate(Store.state.supports[c.creatorId])}</button>`
-          : `<button class="btn block" data-act="support" data-id="${cr.id}">月度应援 TA（🪙 ${SEED.pricing.support.coins}）</button>`}
+        ${id === "lin" ? '<p class="muted">林晏前三章免费体验，不提供应援或付费关系进度。</p>' : `<div class="pill-note" style="margin:12px 0">应援会把 ${Math.round(SEED.pricing.split.support * 100)}% 的金额分给创作者。应援不会改变角色对你的态度。</div>${supporting ? `<button class="btn block dark" disabled>本月已应援 · 有效期至 ${fmtDate(Store.state.supports[c.creatorId])}</button>` : `<button class="btn block" data-act="support" data-id="${cr.id}">月度应援 TA（🪙 ${SEED.pricing.support.coins}）</button>`}`}
       </div>`;
   },
 
@@ -144,20 +146,22 @@ const Views = {
     const ch = Store.chapter(id);
     if (!ch) return `<p>章节不存在。</p>`;
     const c = Store.character(ch.charId);
+    const previous = Store.previousChapter(ch);
+    if (Store.isLinStoryChapter(ch) && previous && !Store.state.completed[previous.id]) return `<p>请先完成上一章，再来体验这一次相遇。</p><a class="btn" href="#/character/${c.id}">返回</a>`;
     if (!Store.isUnlocked(ch)) return `<p>该章节尚未解锁。</p><a class="btn" href="#/character/${c.id}">返回</a>`;
     const progress = Store.progress(ch.id);
     const minRead = RuntimeConfig.values.minReadSeconds;
-    const readReady = progress.readSeconds >= minRead;
+    const readReady = Store.isLinStoryChapter(ch) || progress.readSeconds >= minRead;
     return `
       <a class="muted" href="#/character/${c.id}">← ${esc(c.name)}</a>
       <h1>第 ${ch.no} 章 · ${esc(ch.title)}</h1>
+      ${ch.id === "lin-2" && Store.state.story["lin-1"]?.decisions.includes("borrow_umbrella") ? '<p class="pill-note">第一次雨夜，你确实借走一把伞；他不会催还。</p>' : ""}
       ${ch.scenes.map(s => s.who === "char"
         ? `<div class="scene char"><b>${esc(c.name)}：</b>${esc(s.text)}</div>`
         : `<div class="scene narration">${esc(s.text)}</div>`).join("")}
       <div class="card tint" style="margin-top:16px">
         <p><b>章末互动目标：</b>${esc(ch.goal ? ch.goal.prompt : "与角色完成有效互动")}</p>
-        <p class="muted" id="readProgress">有效阅读 ${Math.min(progress.readSeconds, minRead)} / ${minRead} 秒${readReady ? " · 已达标" : ""}</p>
-        <div class="read-bar"><span id="readBarFill" style="width:${Math.min(100, Math.round((Math.min(progress.readSeconds, minRead) / Math.max(1, minRead)) * 100))}%"></span></div>
+        ${Store.isLinStoryChapter(ch) ? '<p class="muted">读完即可进入互动；安静、拒绝和离开都是有效选择。</p>' : `<p class="muted" id="readProgress">有效阅读 ${Math.min(progress.readSeconds, minRead)} / ${minRead} 秒${readReady ? " · 已达标" : ""}</p><div class="read-bar"><span id="readBarFill" style="width:${Math.min(100, Math.round((Math.min(progress.readSeconds, minRead) / Math.max(1, minRead)) * 100))}%"></span></div>`}
         <button class="btn block" id="enterChapterChat" data-act="finish-chapter" data-id="${ch.id}" ${readReady ? "" : "disabled"}>${readReady ? `进入这一幕，和 ${esc(c.name)} 对话` : `继续阅读，还需 ${minRead - progress.readSeconds} 秒`}</button>
       </div>`;
   },
@@ -169,8 +173,14 @@ const Views = {
     const chId = Store.state.currentChapter[id];
     const ch = chId ? Store.chapter(chId) : null;
     if (ch && ch.openingLine) Store.startChapterScene(ch);
-    const msgs = Store.chat(id);
-    if (!msgs.some(m => m.role === "char") && !(ch && ch.openingLine)) Store.addMessage(id, "char", c.greeting);
+    const allMsgs = Store.chat(id);
+    if (!allMsgs.some(m => m.role === "char" && (id !== "lin" || (m.chapterId || "") === (chId || ""))) && !(ch && ch.openingLine)) Store.addMessage(id, "char", c.greeting, chId || "", true);
+    const oldGreetings = allMsgs.filter(m => m.role === "char" && m.text === c.greeting && !m.opening);
+    if (oldGreetings.length) {
+      oldGreetings.forEach(m => { m.opening = true; });
+      Store.save();
+    }
+    const msgs = id === "lin" ? allMsgs.filter(m => (m.chapterId || "") === (chId || "")) : allMsgs;
     const quota = Store.quotaInfo();
     const canSend = quota.remaining > 0;
     const lastCharMsg = [...msgs].reverse().find(m => m.role === "char" || m.role === "fallback");
@@ -178,6 +188,8 @@ const Views = {
     const progress = ch ? Store.progress(ch.id) : null;
     const nextCh = ch ? Store.chapters(id).find(item => item.no === ch.no + 1) : null;
     const targetTurns = RuntimeConfig.values.minValidTurns;
+    const story = ch && Store.state.story[ch.id];
+    const storyChoices = story && !story.completed ? story.options || [] : [];
     const suggestionState = ch ? Store.chatSuggestionState(id, ch.id) : { pending: false, replies: [] };
     const suggestionsPending = Boolean(ch && suggestionState.pending);
     const suggestions = suggestionsPending
@@ -196,8 +208,11 @@ const Views = {
           </div>
           <a class="btn sm ghost" href="#/memory/${c.id}">记忆</a>
         </div>
-        ${ch && progress && !progress.eligible ? `<div class="chat-goal-note">本章目标：${esc(ch.goal ? ch.goal.prompt : "完成有效互动")} · 有效对话 ${progress.validTurns}/${targetTurns}${progress.goalMet ? " · 目标已达成" : ""}</div>` : ""}
+        ${ch && progress && !progress.eligible ? `<div class="chat-goal-note">本章目标：${esc(ch.goal ? ch.goal.prompt : "完成有效互动")}${story ? ` · 剧情节点 ${Math.min(story.stage + 1, 2)}/2` : ` · 有效对话 ${progress.validTurns}/${targetTurns}`}</div>` : ""}
         <div class="msgs" id="msgs">${chatBody}</div>
+        ${ch && storyChoices.length && Store.state.storyProposal[id]?.chapterId === ch.id ? `<div class="pill-note">把刚才的话记为“${esc(Store.state.storyProposal[id].label)}”吗？这会影响后续剧情。<div class="row"><button class="btn sm" data-act="confirm-story-intent" data-id="${ch.id}" data-choice="${esc(Store.state.storyProposal[id].choiceId)}">确认这个选择</button><button class="btn sm ghost" data-act="dismiss-story-intent" data-id="${id}">只是聊聊</button></div></div>` : ""}
+        ${storyChoices.length ? `<div class="suggest-row" aria-label="剧情选择">${storyChoices.map(option => `<button class="suggest-chip" type="button" data-act="story-choice" data-id="${ch.id}" data-choice="${esc(option.id)}">${esc(option.label)}</button>`).join("")}</div>` : ""}
+        ${ch && Store.state.storyRefusals[id] ? `<div class="suggest-row">想暂时离开这一幕？<button class="suggest-chip" type="button" data-act="free-chat" data-id="${id}">转为自由聊天</button><button class="suggest-chip" type="button" data-act="keep-story" data-id="${id}">继续剧情</button></div>` : ""}
         ${suggestionsPending
           ? `<div class="suggest-waiting">正在等 TA 回应……</div>`
           : suggestions.length
@@ -222,9 +237,11 @@ const Views = {
       <p class="fold-text">这一幕的故事已足够完整。你可以继续留在这里多聊几句，或翻开下一封信。</p>
       <div class="fold-actions">
         <button class="btn sm ghost" type="button" data-act="stay-chapter" data-id="${ch.id}">继续留在这幕</button>
-        ${nextCh
-          ? `<button class="btn sm" type="button" data-act="open-chapter" data-id="${nextCh.id}">前往第 ${nextCh.no} 章 →</button>`
-          : `<a class="btn sm ghost" href="#/character/${ch.charId}">返回角色主页</a>`}
+        ${nextCh && Store.isLinStoryChapter(ch)
+          ? `<a class="btn sm" href="#/character/${ch.charId}">结束这次来店，下次再见</a>`
+          : nextCh
+            ? `<button class="btn sm" type="button" data-act="open-chapter" data-id="${nextCh.id}">前往第 ${nextCh.no} 章 →</button>`
+            : `<a class="btn sm ghost" href="#/character/${ch.charId}">返回角色主页</a>`}
       </div>
     </div>`;
   },
@@ -243,7 +260,8 @@ const Views = {
       </div>`;
     }
     if (m.role === "fallback") return `<div class="msg char"><div class="muted" style="font-size:11px;margin-bottom:4px">演示回复（模型服务暂不可用兜底）</div>${this.theaterHtml(m.text)}</div>`;
-    if (m.role === "char") return `<div class="msg char">${this.theaterHtml(m.text)}</div>`;
+    if (m.role === "char") return `<div class="msg char">${m.opening ? "" : `<div class="muted" style="font-size:11px;margin-bottom:4px">模型回复</div>`}${this.theaterHtml(m.text)}</div>`;
+    if (m.role === "story") return `<div class="msg char"><div class="muted" style="font-size:11px;margin-bottom:4px">剧情节点</div>${this.theaterHtml(m.text)}</div>`;
     return `<div class="msg ${m.role}">${esc(m.text)}</div>`;
   },
 
@@ -592,7 +610,7 @@ const Views = {
           · <b>隐私边界</b>：完整聊天记录仅存于本机浏览器；你添加的记忆支持随时编辑或删除（删除后不再召回）。<br>
           · <b>内测说明</b>：当前内测期间，金币、体验币与会员均不会产生真实扣款。
         </div>
-        <button class="btn ghost block" data-act="reset">清空本机体验数据</button>
+        <button class="btn ghost block" data-act="reset">删除本机及服务端体验数据</button>
         ${RuntimeConfig.values.accessGateEnabled ? `<button class="btn ghost block" data-act="logout-access" style="margin-top:8px">退出内测访问</button>` : ""}
       </div>`;
   },

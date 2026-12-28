@@ -1550,7 +1550,13 @@ function createMemoryStore(storage, options = {}) {
     return persist().then(() => count);
   }
 
+  async function deleteClient(clientId) {
+    delete state.byClient[clientId];
+    await storage.replaceJsonAndBackup(MEMORIES_FILE, state);
+  }
+
   return {
+    deleteClient,
     freeSlots,
     memberSlots,
     hasAnyRecord,

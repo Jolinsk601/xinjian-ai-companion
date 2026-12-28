@@ -6,6 +6,9 @@ import { join } from "node:path";
 import test from "node:test";
 
 const require = createRequire(import.meta.url);
+const { createSessionManager } = require("../server/src/session.js");
+const testSession = createSessionManager({ sessionSecret: "xinjian-test-session-secret" });
+const testCookie = id => `xinjian_session=${testSession.sign(id)}`;
 const { createAppServer } = require("../server/server.js");
 const { createStorage } = require("../server/src/storage.js");
 const { createEventStore, sanitizeEvent } = require("../server/src/events.js");
@@ -14,7 +17,7 @@ const { createUsageStore } = require("../server/src/usage.js");
 async function startServerOnDir(dataDir, extra = {}) {
   const server = createAppServer({
     dataDir,
-    config: { port: 0, aiApiKey: "sk-server-persist-key",  ...(extra.config || {}) },
+    config: { port: 0, sessionSecret: "xinjian-test-session-secret", aiApiKey: "sk-server-persist-key",  ...(extra.config || {}) },
     fetchImpl: extra.fetchImpl
   });
   await new Promise((resolve, reject) => {
@@ -41,7 +44,7 @@ test("daily free/member/global quota, chapter completions and custom chapter goa
       config: { freeDailyRequestLimit: 2, memberDailyRequestLimit: 4, globalDailyRequestLimit: 10 },
       fetchImpl: mockProvider
     });
-    const creatorHeaders = { "content-type": "application/json", "x-client-id": "client_creator_01" };
+    const creatorHeaders = { "content-type": "application/json", "cookie": testCookie("client_creator_01") };
 
     // 1. Register custom chapter goal under client_creator_01
     const upsertRes = await fetch(`${first.baseUrl}/api/custom-chapters`, {
@@ -141,7 +144,7 @@ test("daily free/member/global quota, chapter completions and custom chapter goa
 
       const otherClientRes = await fetch(`${second.baseUrl}/api/chapter/complete`, {
         method: "POST",
-        headers: { "content-type": "application/json", "x-client-id": "client_stranger_02" },
+        headers: { "content-type": "application/json", "cookie": testCookie("client_stranger_02") },
         body: JSON.stringify({ chapterId: "u100-1", readSeconds: 45, userTurns: ["今夜星光真好"] })
       });
       assert.equal(otherClientRes.status, 400);
@@ -167,7 +170,7 @@ test("persisted files never contain API keys, chat messages, crisis text, userTu
 
   try {
     const instance = await startServerOnDir(dataDir, { fetchImpl: mockProvider });
-    const headers = { "content-type": "application/json", "x-client-id": "client_privacy_01" };
+    const headers = { "content-type": "application/json", "cookie": testCookie("client_privacy_01") };
     try {
       await fetch(`${instance.baseUrl}/api/provider/test`, {
         method: "POST",

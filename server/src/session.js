@@ -83,20 +83,25 @@ function createSessionManager(config = {}, env = process.env) {
     ].join("; ");
   }
 
-  function resolve(request, response, headerClientId) {
+  function resolve(request) {
     const cookies = parseCookies(request.headers.cookie);
     const existing = verify(cookies[SESSION_COOKIE_NAME]);
-    if (existing) return { clientId: existing.clientId, issuedCookie: null };
-    const clientId = String(headerClientId || "").trim();
-    if (!clientId) return { clientId: "", issuedCookie: null };
-    const cookie = cookieHeader(clientId, request);
-    if (response && typeof response.setHeader === "function") {
-      response.setHeader("set-cookie", cookie);
-    }
-    return { clientId, issuedCookie: cookie };
+    return existing ? { clientId: existing.clientId } : { clientId: "" };
   }
 
-  return { sign, verify, resolve, cookieHeader, secret };
+  function issue(request, response, forceNew = false) {
+    const existing = resolve(request);
+    if (!forceNew && existing.clientId) return existing.clientId;
+    const clientId = `client_${crypto.randomBytes(24).toString("base64url")}`;
+    response.setHeader("set-cookie", cookieHeader(clientId, request));
+    return clientId;
+  }
+
+  function clearCookieHeader() {
+    return `${SESSION_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax`;
+  }
+
+  return { sign, verify, resolve, issue, cookieHeader, clearCookieHeader, secret };
 }
 
 module.exports = {

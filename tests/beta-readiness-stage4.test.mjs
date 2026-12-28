@@ -6,15 +6,19 @@ import { join } from "node:path";
 import test from "node:test";
 
 const require = createRequire(import.meta.url);
+const { createSessionManager } = require("../server/src/session.js");
+const testSession = createSessionManager({ sessionSecret: "xinjian-test-session-secret" });
+const testCookie = id => `xinjian_session=${testSession.sign(id)}`;
 const { createAppServer } = require("../server/server.js");
 const { createBackup } = require("../server/scripts/backup.js");
 const { restoreBackup } = require("../server/scripts/restore.js");
+const { removeClientFromBackup } = require("../server/src/delete-backups.js");
 
 async function withStage4Server(run, extra = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), "xinjian-s4-"));
   const server = createAppServer({
     dataDir,
-    config: { port: 0, aiApiKey: "sk-server-stage4-key",  ...(extra.config || {}) },
+    config: { port: 0, sessionSecret: "xinjian-test-session-secret", aiApiKey: "sk-server-stage4-key",  ...(extra.config || {}) },
     fetchImpl: extra.fetchImpl
   });
   await new Promise((resolve, reject) => {
@@ -109,7 +113,7 @@ test("closed-beta access gate blocks unauthorized pages/APIs, sets HMAC HttpOnly
 });
 
 test("provider gateway normalizes network failure, timeout, invalid key and unsafe output", async () => {
-  const headers = { "content-type": "application/json", "x-client-id": "client_fault_0001" };
+  const headers = { "content-type": "application/json", "cookie": testCookie("client_fault_0001") };
   const payload = {
     charId: "lin",
     messages: [{ role: "user", content: "今天有点累，想喝杯热饮" }]
@@ -175,7 +179,7 @@ test("backup and restore scripts verify SHA-256 checksums and recover full state
   const backupRoot = mkdtempSync(join(tmpdir(), "xinjian-backups-"));
   try {
     await withStage4Server(async (baseUrl, { dataDir }) => {
-      const headers = { "content-type": "application/json", "x-client-id": "client_backup_01" };
+      const headers = { "content-type": "application/json", "cookie": testCookie("client_backup_01") };
       await fetch(`${baseUrl}/api/memory`, {
         method: "POST",
         headers,
@@ -203,6 +207,44 @@ test("backup and restore scripts verify SHA-256 checksums and recover full state
         () => restoreBackup({ backupDir, dataDir, backupRoot }),
         error => error.code === "backup_checksum_mismatch"
       );
+    });
+  } finally {
+    rmSync(backupRoot, { recursive: true, force: true });
+  }
+});
+
+test("backup scrub removes one client and retains verifiable backups for others", async () => {
+  const backupRoot = mkdtempSync(join(tmpdir(), "xinjian-scrub-backups-"));
+  try {
+    removeClientFromBackup(join(backupRoot, "nonexistent"), "client_deleted_01");
+    await withStage4Server(async (baseUrl, { dataDir }) => {
+      for (const clientId of ["client_deleted_01", "client_retained_02"]) {
+        const response = await fetch(`${baseUrl}/api/memory`, {
+          method: "POST",
+          headers: { "content-type": "application/json", cookie: testCookie(clientId) },
+          body: JSON.stringify({ charId: "lin", text: `记忆-${clientId}`, category: "manual" })
+        });
+        assert.equal(response.status, 201);
+      }
+      writeFileSync(join(dataDir, "usage.json"), JSON.stringify({
+        story: { client_deleted_01: { "lin-1": { completed: true } } },
+        legacyStory: {
+          client_deleted_01: { "lin-1": { decisions: ["drink_cocoa"] } },
+          client_retained_02: { "lin-1": { decisions: ["sit_quietly"] } }
+        }
+      }));
+      const { backupDir } = createBackup({ dataDir, backupRoot });
+      removeClientFromBackup(backupRoot, "client_deleted_01");
+      const backedUsage = readFileSync(join(backupDir, "usage.json"), "utf8");
+      assert.doesNotMatch(backedUsage, /client_deleted_01/);
+      assert.match(backedUsage, /client_retained_02/);
+      const content = readFileSync(join(backupDir, "memories.json"), "utf8");
+      assert.doesNotMatch(content, /client_deleted_01/);
+      assert.match(content, /client_retained_02/);
+      restoreBackup({ backupDir, dataDir, backupRoot });
+      const restored = readFileSync(join(dataDir, "memories.json"), "utf8");
+      assert.doesNotMatch(restored, /client_deleted_01/);
+      assert.match(restored, /client_retained_02/);
     });
   } finally {
     rmSync(backupRoot, { recursive: true, force: true });

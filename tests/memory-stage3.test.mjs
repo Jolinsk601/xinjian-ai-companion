@@ -6,12 +6,15 @@ import { join } from "node:path";
 import test from "node:test";
 
 const require = createRequire(import.meta.url);
+const { createSessionManager } = require("../server/src/session.js");
+const testSession = createSessionManager({ sessionSecret: "xinjian-test-session-secret" });
+const testCookie = id => `xinjian_session=${testSession.sign(id)}`;
 const { createAppServer } = require("../server/server.js");
 
 async function startMemoryServer(dataDir, extra = {}) {
   const server = createAppServer({
     dataDir,
-    config: { port: 0, aiApiKey: "sk-server-mem-key",  ...(extra.config || {}) },
+    config: { port: 0, sessionSecret: "xinjian-test-session-secret", aiApiKey: "sk-server-mem-key",  ...(extra.config || {}) },
     fetchImpl: extra.fetchImpl
   });
   await new Promise((resolve, reject) => {
@@ -30,8 +33,8 @@ test("memory CRUD enforces clientId+charId isolation, 5 categories, soft delete 
   const dataDir = mkdtempSync(join(tmpdir(), "xinjian-mem-crud-"));
   try {
     const srv = await startMemoryServer(dataDir, { config: { adminAccessCode: "adm_mem_test" } });
-    const u1Headers = { "content-type": "application/json", "x-client-id": "client_mem_u001" };
-    const u2Headers = { "content-type": "application/json", "x-client-id": "client_mem_u002" };
+    const u1Headers = { "content-type": "application/json", "cookie": testCookie("client_mem_u001") };
+    const u2Headers = { "content-type": "application/json", "cookie": testCookie("client_mem_u002") };
 
     try {
       // Create across categories
@@ -121,8 +124,8 @@ test("memory enforces 5 free vs 25 member slots per charId and recovers memories
   const dataDir = mkdtempSync(join(tmpdir(), "xinjian-mem-quota-"));
   try {
     const srv = await startMemoryServer(dataDir, { config: { memberClientIds: ["client_mem_member"] } });
-    const headers = { "content-type": "application/json", "x-client-id": "client_mem_quota" };
-    const memberHeaders = { "content-type": "application/json", "x-client-id": "client_mem_member" };
+    const headers = { "content-type": "application/json", "cookie": testCookie("client_mem_quota") };
+    const memberHeaders = { "content-type": "application/json", "cookie": testCookie("client_mem_member") };
     try {
       // Free user adds 7 items -> active capped at latest 5
       for (let i = 1; i <= 7; i += 1) {
@@ -169,7 +172,7 @@ test("memory enforces 5 free vs 25 member slots per charId and recovers memories
     const recoveredSrv = await startMemoryServer(dataDir);
     try {
       const checkRes = await (await fetch(`${recoveredSrv.baseUrl}/api/memory?charId=shen`, {
-        headers: { "x-client-id": "client_mem_member" }
+        headers: { "cookie": testCookie("client_mem_member") }
       })).json();
       assert.equal(checkRes.memories.length, 8);
       assert.equal(readdirSync(dataDir).some(name => name.startsWith("memories.json.corrupt.")), true);
@@ -197,7 +200,7 @@ test("soft-deleted memory is never recalled across 3 consecutive chat turns", as
 
   try {
     const srv = await startMemoryServer(dataDir, { fetchImpl: mockProvider });
-    const headers = { "content-type": "application/json", "x-client-id": "client_recall_check" };
+    const headers = { "content-type": "application/json", "cookie": testCookie("client_recall_check") };
     try {
       const keepRes = await (await fetch(`${srv.baseUrl}/api/memory`, {
         method: "POST",

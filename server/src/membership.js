@@ -88,7 +88,15 @@ function createMembershipStore(storage, options = {}) {
     return status(clientId, now);
   }
 
-  return { isMember, status, redeem, whitelist, codeCount: codes.size };
+  async function deleteClient(clientId) {
+    delete state.byClient[clientId];
+    for (const [code, claim] of Object.entries(state.redeemedCodes)) {
+      if (claim.clientId === clientId) state.redeemedCodes[code] = { redeemedAt: claim.redeemedAt };
+    }
+    await storage.replaceJsonAndBackup(MEMBERSHIP_FILE, state);
+  }
+
+  return { isMember, status, redeem, deleteClient, whitelist, codeCount: codes.size };
 }
 
 module.exports = {

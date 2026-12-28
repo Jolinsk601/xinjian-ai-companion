@@ -3,7 +3,7 @@ const $ = s => document.querySelector(s);
 
 const CLIENT_REPORTABLE_EVENTS = new Set([
   "visit", "age_confirm", "character_view", "chapter_read_start", "chapter_read_met",
-  "chat_enter", "fallback_demo_turn", "quota_to_member_click", "unlock", "chapter_unlock",
+  "chat_enter", "fallback_demo_turn", "message_source", "quota_to_member_click", "unlock", "chapter_unlock",
   "support", "creator_support", "subscribe", "unsubscribe", "recharge",
   "crisis_shown", "time_reminder",
   "creator_publish_character", "creator_publish_chapter"
@@ -49,6 +49,10 @@ const App = {
     }
 
     if (!Store.state.ageOk && name !== "admin") { view.innerHTML = Views.ageGate(); this.chrome("none"); return; }
+    if (name === "chat" && parts[1] === "lin" && query.mode === "daily" && Store.state.currentChapter.lin) {
+      Store.state.currentChapter.lin = "";
+      Store.save();
+    }
     const fn = Views[name] || Views.home;
     view.innerHTML = fn.call(Views, parts.slice(1), query);
     this.chrome(name);
@@ -68,6 +72,12 @@ const App = {
     if (name === "chat") {
       if (parts[1]) Store.markChatRead(parts[1]);
       this.scrollChat();
+    }
+    if (name === "character" && parts[1] === "lin" && Date.now() - (this._worldRefreshAt || 0) > 60000) {
+      this._worldRefreshAt = Date.now();
+      this.syncStory().then(() => {
+        if (location.hash === "#/character/lin") this.route();
+      }).catch(() => {});
     }
     if (name === "memory" && parts[1]) {
       const now = Date.now();
@@ -115,7 +125,7 @@ const App = {
     const button = $("#enterChapterChat");
     if (label) label.textContent = `有效阅读 ${Math.min(seconds, minRead)} / ${minRead} 秒${seconds >= minRead ? " · 已达标" : ""}`;
     if (bar) bar.style.width = `${Math.min(100, Math.round((Math.min(seconds, minRead) / Math.max(1, minRead)) * 100))}%`;
-    if (button) {
+    if (button && !Store.isLinStoryChapter(ch)) {
       button.disabled = seconds < minRead;
       button.textContent = seconds >= minRead ? `进入这一幕，和 ${Store.character(ch.charId).name} 对话` : `继续阅读，还需 ${minRead - seconds} 秒`;
     }
@@ -134,8 +144,13 @@ const App = {
     const c = Store.character(charId);
     if (!text.trim() || this._busy) return;
     this._busy = true;
-    Store.addMessage(charId, "user", text);
     const pendingChapterId = Store.state.currentChapter[charId] || "";
+    Store.addMessage(charId, "user", text, pendingChapterId);
+    delete Store.state.storyProposal[charId];
+    if (Store.state.currentChapter[charId] && Store.wantsFreeChat(text)) {
+      Store.state.storyRefusals[charId] = true;
+      Store.save();
+    }
     if (pendingChapterId) Store.setChatSuggestionsPending(charId, pendingChapterId);
 
     if (AI.isCrisis(text)) {
@@ -153,21 +168,30 @@ const App = {
 
     try {
       const r = await AI.reply(c, Store.chat(charId), text);
-      Store.addMessage(charId, r.fallback ? "fallback" : "char", r.text);
-      const chapterId = Store.state.currentChapter[charId] || "";
+      Store.addMessage(charId, r.fallback ? "fallback" : "char", r.text, pendingChapterId);
+      const chapterId = pendingChapterId;
       const chapter = chapterId ? Store.chapter(chapterId) : null;
       const suggestions = Array.isArray(r.suggestions) && r.suggestions.length
         ? r.suggestions
         : (chapter ? Store.chapterSuggestions(charId, chapter) : []);
       Store.setChatSuggestions(charId, chapterId, suggestions);
+      if (chapter && !r.fallback && r.storyProposal && !Store.state.storyRefusals[charId]) {
+        Store.state.storyProposal[charId] = { chapterId, ...r.storyProposal };
+        Store.save();
+      }
       const tokens = r.usage
         ? (r.usage.total_tokens ?? ((r.usage.prompt_tokens || 0) + (r.usage.completion_tokens || 0)))
         : 0;
       Store.track("message", { charId, source: r.source, model: r.model || "demo", tokens, fallback: Boolean(r.fallback) });
-      if (r.fallback) Store.track("fallback_demo_turn", { charId });
+      Store.track("message_source", {
+        charId, chapterId, source: r.source, model: r.model || "demo",
+        fallback: Boolean(r.fallback), status: r.fallbackStatus || (r.fallback ? 0 : 200),
+        errorCode: r.fallback ? r.fallbackReason : ""
+      });
+      if (r.fallback) Store.track("fallback_demo_turn", { charId, chapterId, source: r.fallbackReason || "unknown" });
       // 服务端在回复后异步抽取记忆；稍后刷新本地展示，不阻塞首字/回复。
       setTimeout(() => { this.refreshCharMemories(charId).catch(() => {}); }, 600);
-      if (chapter) {
+      if (chapter && (!r.fallback || !Store.isLinStoryChapter(chapter))) {
         Store.recordChapterTurn(chapter, text);
         await this.verifyChapter(chapter);
       }
@@ -184,10 +208,10 @@ const App = {
               <button class="btn ghost" data-act="close">明天再来</button>
             </div>`);
         } else {
-          Store.addMessage(charId, "system", error.message);
+          Store.addMessage(charId, "system", error.message, pendingChapterId);
         }
       } else {
-        Store.addMessage(charId, "system", "对话请求失败：" + error.message);
+        Store.addMessage(charId, "system", "对话请求失败：" + error.message, pendingChapterId);
       }
       Store.track("message_error", { charId, reason: error.message });
     }
@@ -379,6 +403,64 @@ const App = {
       </form>`);
   },
 
+  async syncStory() {
+    try {
+      const response = await fetch("/api/story", { cache: "no-store" });
+      if (response.ok) {
+        const body = await response.json();
+        const legacy = ["lin-1", "lin-2", "lin-3"].some(id => Store.state.story[id] && Store.state.story[id].version !== 2);
+        if (legacy && !Store.state.legacyLinChat) {
+          Store.state.legacyLinStory = Store.state.story;
+          Store.state.legacyLinChat = Store.state.chats.lin || [];
+          Store.state.chats.lin = [];
+          Store.state.currentChapter.lin = "";
+          for (const id of ["lin-1", "lin-2", "lin-3"]) delete Store.state.chapterProgress[id];
+        }
+        Store.state.story = body.story || {};
+        Store.state.world = body.world || { events: [] };
+        Store.state.storyEntitlement = body.entitlement || null;
+        for (const id of ["lin-1", "lin-2", "lin-3"]) {
+          let eligible = Boolean(body.completions?.[id]?.eligible);
+          if (body.story?.[id]?.completed && !eligible) {
+            const completion = await fetch("/api/chapter/complete", {
+              method: "POST", headers: { "content-type": "application/json" },
+              body: JSON.stringify({ chapterId: id, readSeconds: Store.progress(id).readSeconds || 0 })
+            });
+            if (completion.ok) eligible = Boolean((await completion.json()).eligible);
+          }
+          Store.state.completed[id] = eligible;
+          Store.progress(id).eligible = eligible;
+        }
+        Store.save();
+      }
+    } catch (error) { /* Keep offline local display. */ }
+  },
+
+  async chooseStory(chapterId, choiceId, fromTyped = false) {
+    if (this._busy) return;
+    const chapter = Store.chapter(chapterId);
+    if (!chapter || Store.state.currentChapter[chapter.charId] !== chapterId) return;
+    this._busy = true;
+    try {
+      const response = await fetch("/api/story", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ chapterId, choiceId })
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.message || "剧情选择失败");
+      const option = Store.state.story[chapterId]?.options.find(item => item.id === choiceId);
+      if (!fromTyped) Store.addMessage(chapter.charId, "user", option?.label || "我做了一个选择", chapterId);
+      Store.addMessage(chapter.charId, "story", result.reply, chapterId);
+      Store.state.story[chapterId] = result.state;
+      delete Store.state.storyProposal[chapter.charId];
+      if (Store.state.storyRefusals[chapter.charId]) delete Store.state.storyRefusals[chapter.charId];
+      Store.recordChapterTurn(chapter, option?.label || choiceId);
+      await this.verifyChapter(chapter);
+      this.route();
+    } catch (error) { this.toast(error.message); }
+    finally { this._busy = false; }
+  },
+
   async syncChapterCompletions() {
     try {
       const response = await fetch("/api/chapter/completions", {
@@ -421,16 +503,18 @@ const App = {
     if (previous && !Store.state.completed[previous.id]) {
       const progress = Store.progress(previous.id);
       this.modal(`<h3>请先完成上一章互动</h3>
-        <p class="soft">第 ${previous.no} 章还未达到解锁条件：阅读至少 ${RuntimeConfig.values.minReadSeconds} 秒，并完成章节目标或 ${RuntimeConfig.values.minValidTurns} 轮有效对话。</p>
+        <p class="soft">第 ${previous.no} 章还未完成${Store.isLinStoryChapter(previous) ? "实际剧情选择；拒绝或离开同样可以收束这一章" : `：阅读至少 ${RuntimeConfig.values.minReadSeconds} 秒，并完成章节目标或 ${RuntimeConfig.values.minValidTurns} 轮有效对话`}。</p>
         <div class="pill-note">当前：阅读 ${progress.readSeconds} 秒 · 有效对话 ${progress.validTurns} 轮${progress.goalMet ? " · 目标已达成" : ""}</div>
         <div class="row" style="margin-top:16px"><a class="btn" href="#/chapter/${previous.id}" data-act="close">继续上一章</a><button class="btn ghost" data-act="close">稍后再说</button></div>`);
       return;
     }
     if (Store.isUnlocked(ch)) { location.hash = "#/chapter/" + id; return; }
-    const enough = Store.state.coins >= ch.price;
+    const balance = Store.state.coins;
+    const enough = balance >= ch.price;
     this.modal(`
       <h3>解锁第 ${ch.no} 章 ·《${esc(ch.title)}》</h3>
-      <p class="soft">需要 🪙 ${ch.price}，当前余额 🪙 ${Store.state.coins}。其中 ${Math.round(SEED.pricing.split.chapter * 100)}% 归创作者。</p>
+      <p class="soft">需要 🪙 ${ch.price}，当前余额 🪙 ${balance}。其中 ${Math.round(SEED.pricing.split.chapter * 100)}% 归创作者。</p>
+
       <div class="row" style="margin-top:16px">
         <button class="btn ghost" data-act="close">再想想</button>
         ${enough ? `<button class="btn" data-act="confirm-unlock" data-id="${id}">确认解锁</button>`
@@ -456,7 +540,7 @@ const App = {
 
   // ---------- 事件委托 ----------
   bind() {
-    document.addEventListener("click", e => {
+    document.addEventListener("click", async e => {
       const el = e.target.closest("[data-act]");
       if (!el || el.tagName === "FORM") return;
       const act = el.dataset.act, id = el.dataset.id;
@@ -467,6 +551,23 @@ const App = {
           break;
         case "open-chapter": this.openChapter(id); break;
         case "force-unlock-prompt": this.openChapter(id, true); break;
+        case "story-choice": this.chooseStory(id, el.dataset.choice); break;
+        case "confirm-story-intent": {
+          const proposal = Store.state.storyProposal[Store.chapter(id)?.charId];
+          if (proposal?.chapterId === id && proposal.choiceId === el.dataset.choice) this.chooseStory(id, proposal.choiceId, true);
+          break;
+        }
+        case "dismiss-story-intent": delete Store.state.storyProposal[id]; Store.save(); this.route(); break;
+        case "free-chat": {
+          Store.state.currentChapter[id] = "";
+          delete Store.state.storyRefusals[id];
+          delete Store.state.storyProposal[id];
+          Store.save(); this.route(); break;
+        }
+        case "keep-story": {
+          delete Store.state.storyRefusals[id];
+          Store.save(); this.route(); break;
+        }
         case "suggest-reply": {
           if (id && el.dataset.text) this.send(id, el.dataset.text);
           break;
@@ -478,12 +579,26 @@ const App = {
           break;
         }
         case "confirm-unlock": {
-          if (Store.unlock(Store.chapter(id))) { this.closeModal(); this.toast("解锁成功"); location.hash = "#/chapter/" + id; }
+          if (Store.unlock(Store.chapter(id))) {
+            this.closeModal(); this.toast("解锁成功"); location.hash = "#/chapter/" + id;
+          }
           break;
         }
         case "finish-chapter": {
           const ch = Store.chapter(id);
-          if (Store.progress(ch.id).readSeconds < RuntimeConfig.values.minReadSeconds) { this.toast("请先完成有效阅读时间"); break; }
+          if (!Store.isLinStoryChapter(ch) && Store.progress(ch.id).readSeconds < RuntimeConfig.values.minReadSeconds) { this.toast("请先完成有效阅读时间"); break; }
+          if (Store.isLinStoryChapter(ch)) {
+            try {
+              const response = await fetch("/api/story/visit", {
+                method: "POST", headers: { "content-type": "application/json" },
+                body: JSON.stringify({ chapterId: ch.id })
+              });
+              const body = await response.json();
+              if (!response.ok) throw new Error(body.message || "进入剧情失败");
+              Store.state.story[ch.id] = body.state;
+              Store.state.world = body.world;
+            } catch (error) { this.toast(error.message); break; }
+          }
           Store.startChapter(ch);
           Store.startChapterScene(ch);
           location.hash = "#/chat/" + ch.charId; break;
@@ -525,12 +640,23 @@ const App = {
         case "del-mem": this.deleteMemoryWithSync(el.dataset.char, id).then(() => { this.toast("记忆已删除"); this.route(); }); break;
         case "export-chat": {
           const c = Store.character(id);
-          const text = Store.chat(id).filter(m => m.role !== "help").map(m => `[${new Date(m.ts).toLocaleString("zh-CN")}] ${m.role === "user" ? "我" : m.role === "char" ? c.name : "系统"}：${m.text}`).join("\n");
+          const messages = id === "lin" ? [...(Store.state.legacyLinChat || []), ...Store.chat(id)] : Store.chat(id);
+          const text = messages.filter(m => m.role !== "help").map(m => `[${new Date(m.ts).toLocaleString("zh-CN")}] ${m.role === "user" ? "我" : m.role === "char" ? c.name : "系统"}：${m.text}`).join("\n");
           const a = document.createElement("a");
           a.href = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
           a.download = "与" + c.name + "的聊天记录.txt"; a.click(); break;
         }
-        case "reset": if (confirm("确定清空所有本地数据吗？此操作不能撤销。")) { Store.reset(); location.hash = "#/"; this.route(); } break;
+        case "reset": {
+          if (!confirm("确定删除本机及服务端的体验数据吗？此操作不能撤销。")) break;
+          try {
+            const response = await fetch("/api/account/data", { method: "DELETE" });
+            if (!response.ok) throw new Error("服务端删除未完成");
+            Store.reset();
+            location.hash = "#/";
+            location.reload();
+          } catch (error) { this.toast("删除失败，请检查网络并重试；本机数据尚未清空"); }
+          break;
+        }
         case "logout-access": {
           fetch("/api/auth/logout", { method: "POST" }).finally(() => { location.reload(); });
           break;
@@ -697,6 +823,24 @@ const App = {
 
   async start() {
     Store.load();
+    try {
+      const response = await fetch("/api/session", { cache: "no-store" });
+      if (!response.ok) throw new Error("会话服务暂不可用");
+      const session = await response.json();
+      if (!session.clientId) throw new Error("未获取到会话");
+      if (Store.state.clientId !== session.clientId) {
+        const previousId = Store.state.clientId;
+        if (localStorage.getItem("xinjian_mvp_v1")) {
+          localStorage.setItem("xinjian_unclaimed_" + previousId, localStorage.getItem("xinjian_mvp_v1"));
+        }
+        Store.state = Store.defaults();
+        Store.state.clientId = session.clientId;
+      }
+      Store.save();
+    } catch (error) {
+      $("#view").textContent = "无法建立安全会话，请检查网络后刷新页面。";
+      return;
+    }
     Store.reporter = entry => this.postEvent(entry);
     this.postEvent({ type: "visit", ts: Date.now() });
     this.bind();
@@ -704,6 +848,7 @@ const App = {
       RuntimeConfig.load(),
       this.syncAllCustomChapters(),
       this.syncChapterCompletions(),
+      this.syncStory(),
       this.syncAllMemories(),
       this.syncMembership()
     ]);
