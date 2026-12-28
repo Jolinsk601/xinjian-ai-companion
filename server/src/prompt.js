@@ -261,10 +261,10 @@ function buildBaseSystemPrompt({ charId, character, chapterId, chapter, chapterC
       const current = chapterId && storyState && storyState[chapterId];
       lines.push("【林晏的世界】同一间店白天是周禾照看的咖啡馆，夜里林晏做热食；外婆已经退休。不要假称用户失眠、点过单、饮过酒或参与了林晏的独立生活。");
       if (!chapterId) {
-        const { status, tonight, previousNight } = shopClock(now);
+        const { status, tonight, tomorrow, nextNight, previousNight } = shopClock(now);
         lines.push("【日常消息】这是用户在店外发来的站内消息，不算一次来店；不要说他刚推门进来或和你一起去了市场。可回应近况，但不能推进章节事件。");
-        lines.push(`【店铺当地时间】UTC+8 ${shopTimeLabel(now)}，${status}${previousNight ? "（昨晚的夜食延续至00:30）" : ""}；${tonight}。`);
-        lines.push("问今天的近况时，只讲截至现在已发生的事。往事说清是昨晚还是更早；尚未到的时段只能说计划，不把今晚说成过去。没有新事件就聊当下或下次营业的打算，不把常规菜单、旧对话或章节场景编成今天的经历。");
+        lines.push(`【店铺当地时间】UTC+8 ${shopTimeLabel(now)}，${status}${previousNight ? "（昨晚的夜食延续至00:30）" : ""}；${tonight}；${tomorrow}；下次夜食开门是UTC+8 ${nextNight}。`);
+        lines.push("问今天的近况时，只讲截至现在已发生的事。往事说清是昨晚还是更早；尚未到的时段只能说计划，不把今晚说成过去。歇业的明晚可以在家试菜，但别称作明晚的营业菜单；没有新事件就聊当下或下次营业的打算，不把常规菜单、旧对话或章节场景编成今天的经历。");
       }
       if (first && first.completed) {
         const umbrella = first.decisions.includes("borrow_umbrella") ? "用户确实借走了一把旧伞；不要催还" : first.decisions.includes("decline_umbrella") ? "用户拒绝了伞；不曾借伞" : "用户未借伞；不要提归还";

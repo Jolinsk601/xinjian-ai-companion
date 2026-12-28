@@ -10,7 +10,7 @@ const require = createRequire(import.meta.url);
 const { createAppServer } = require("../server/server.js");
 const { buildBaseSystemPrompt, composeChatContext } = require("../server/src/prompt.js");
 const { createSessionManager } = require("../server/src/session.js");
-const { STORY_OPTIONS, startStory, chooseStory, storyView, worldView, proposeStoryChoice, enforceBoundary } = require("../server/src/story.js");
+const { STORY_OPTIONS, startStory, chooseStory, storyView, worldView, shopClock, proposeStoryChoice, enforceBoundary } = require("../server/src/story.js");
 const secret = "xinjian-test-session-secret";
 const session = createSessionManager({ sessionSecret: secret });
 const cookie = id => `xinjian_session=${session.sign(id)}`;
@@ -113,7 +113,8 @@ test("Lin daily messages use Shanghai shop time, not the chapter scene or the se
     messages: [{ role: "user", content: "今天店里有什么新鲜事？" }]
   }).messages[0].content;
   const morning = promptAt("2026-12-28T03:49:00Z");
-  assert.match(morning, /UTC\+8 2026-12-28 11:49，店面休息或备餐中；今晚夜食休息/);
+  assert.match(morning, /UTC\+8 2026-12-28 11:49，店面休息或备餐中；今晚夜食休息；明晚夜食休息；下次夜食开门是UTC\+8 2026-12-30 19:00/);
+  assert.match(morning, /歇业的明晚可以在家试菜，但别称作明晚的营业菜单/);
   assert.match(morning, /往事说清是昨晚还是更早/);
   assert.match(morning, /尚未到的时段只能说计划/);
   assert.match(morning, /没有新事件就聊当下/);
@@ -121,7 +122,12 @@ test("Lin daily messages use Shanghai shop time, not the chapter scene or the se
   assert.match(promptAt("2026-12-27T16:10:00Z"), /2026-12-28 00:10，夜食营业中 · 林晏掌勺（昨晚的夜食延续至00:30）；今晚夜食休息/);
   assert.match(promptAt("2026-12-27T16:30:00Z"), /00:30，店面休息/);
   assert.match(promptAt("2026-12-30T03:49:00Z"), /白天咖啡营业中 · 周禾照看；今晚夜食时段为19:00至次日00:30/);
-  assert.doesNotMatch(promptAt("2026-12-28T03:49:00Z", "lin-1"), /【店铺当地时间】|【日常消息】/);
+  assert.match(promptAt("2026-12-28T14:12:00Z"), /今晚夜食休息；明晚夜食休息；下次夜食开门是UTC\+8 2026-12-30 19:00/);
+  assert.match(promptAt("2026-12-29T14:12:00Z"), /今晚夜食休息；明晚夜食营业；下次夜食开门是UTC\+8 2026-12-30 19:00/);
+  assert.match(promptAt("2026-12-30T10:59:00Z"), /今晚夜食时段为19:00至次日00:30；明晚夜食营业；下次夜食开门是UTC\+8 2026-12-30 19:00/);
+  assert.match(promptAt("2026-12-30T11:00:00Z"), /下次夜食开门是UTC\+8 2026-12-31 19:00/);
+  assert.deepEqual(shopClock(Date.parse("2026-12-27T16:10:00Z")).nextNight, "2026-12-30 19:00");
+  assert.doesNotMatch(promptAt("2026-12-28T03:49:00Z", "lin-1"), /【店铺当地时间】|【日常消息】|下次夜食开门/);
   assert.doesNotMatch(promptAt("2026-12-28T03:49:00Z", "", "other"), /【店铺当地时间】/);
 });
 
