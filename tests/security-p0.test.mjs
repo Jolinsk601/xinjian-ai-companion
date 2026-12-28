@@ -8,7 +8,7 @@ import { join } from "node:path";
 import test from "node:test";
 
 const require = createRequire(import.meta.url);
-const { createSessionManager } = require("../server/src/session.js");
+const { createSessionManager, SESSION_TTL_MS } = require("../server/src/session.js");
 const testSession = createSessionManager({ sessionSecret: "xinjian-test-session-secret" });
 const testCookie = id => `xinjian_session=${testSession.sign(id)}`;
 const { assertSafeExposure, createAppServer } = require("../server/server.js");
@@ -581,6 +581,65 @@ test("deleting during quota reservation cancels the unsent chat without charging
     assert.equal(usageStore.getGlobalDailyUsed(), 0);
   } finally {
     release();
+    await srv.close(); srv.cleanup();
+  }
+});
+
+test("chat admitted before session expiry still returns its model reply", { timeout: 10000 }, async () => {
+  let entered, release;
+  const called = new Promise(resolve => { entered = resolve; });
+  const waiting = new Promise(resolve => { release = resolve; });
+  const srv = await startServer({ fetchImpl: async (...args) => {
+    entered();
+    await waiting;
+    return okProvider()(...args);
+  } });
+  try {
+    const clientId = "client_expiring_chat";
+    const token = testSession.sign(clientId, Date.now() - SESSION_TTL_MS + 1500);
+    const headers = { "content-type": "application/json", cookie: `xinjian_session=${token}` };
+    const chat = fetch(`${srv.baseUrl}/api/chat`, {
+      method: "POST", headers,
+      body: JSON.stringify({ charId: "lin", messages: [{ role: "user", content: "你好" }] })
+    });
+    await called;
+    while (testSession.verify(token)) await new Promise(resolve => setTimeout(resolve, 20));
+    release();
+    assert.equal((await chat).status, 200);
+    assert.equal(srv.server.locals.usageStore.getDailyUsed(clientId), 1);
+    assert.equal(srv.server.locals.usageStore.getGlobalDailyUsed(), 1);
+    assert.equal((await fetch(`${srv.baseUrl}/api/story/visit`, {
+      method: "POST", headers, body: JSON.stringify({ chapterId: "lin-1" })
+    })).status, 401);
+  } finally {
+    release();
+    await srv.close(); srv.cleanup();
+  }
+});
+
+test("failed provider after session expiry refunds the request", { timeout: 10000 }, async () => {
+  let entered, rejectProvider;
+  const called = new Promise(resolve => { entered = resolve; });
+  const srv = await startServer({ fetchImpl: () => {
+    entered();
+    return new Promise((_resolve, reject) => { rejectProvider = reject; });
+  } });
+  try {
+    const clientId = "client_expiring_failure";
+    const token = testSession.sign(clientId, Date.now() - SESSION_TTL_MS + 1500);
+    const headers = { "content-type": "application/json", cookie: `xinjian_session=${token}` };
+    const chat = fetch(`${srv.baseUrl}/api/chat`, {
+      method: "POST", headers,
+      body: JSON.stringify({ charId: "lin", messages: [{ role: "user", content: "你好" }] })
+    });
+    await called;
+    while (testSession.verify(token)) await new Promise(resolve => setTimeout(resolve, 20));
+    rejectProvider(new Error("upstream unavailable"));
+    assert.equal((await chat).status, 502);
+    assert.equal(srv.server.locals.usageStore.getGlobalDailyUsed(), 0);
+    assert.equal(srv.server.locals.usageStore.getDailyUsed(clientId), 0);
+  } finally {
+    rejectProvider?.(new Error("upstream unavailable"));
     await srv.close(); srv.cleanup();
   }
 });

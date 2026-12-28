@@ -441,8 +441,11 @@ function createAppServer(options = {}) {
     let releaseWrite;
 
     // 校验与登记之间不能让出执行权；直到整次写入（包括后续事件）完成才释放。
-    function beginWrite() {
-      const clientId = requireClientId(request);
+    function beginWrite(admittedClientId) {
+      const clientId = admittedClientId || requireClientId(request);
+      if (deleting.has(clientId) || revoked.has(sessionHash(clientId))) {
+        throw Object.assign(new Error("会话已删除"), { status: 401, code: "session_required" });
+      }
       const writes = activeWrites.get(clientId) || new Set();
       let done;
       const pending = new Promise(resolve => { done = resolve; });
@@ -895,7 +898,7 @@ function createAppServer(options = {}) {
             maxTokens: config.maxOutputTokens,
             fetchImpl
           });
-          beginWrite();
+          beginWrite(clientId);
           const tokenCounts = extractTokenCounts(result.usage);
           await eventStore.record({
             type: "chat_request",
@@ -953,7 +956,7 @@ function createAppServer(options = {}) {
           if (deleted || deleting.has(clientId) || revoked.has(sessionHash(clientId))) {
             throw Object.assign(new Error("会话已删除"), { status: 401, code: "session_required" });
           }
-          if (!releaseWrite) beginWrite();
+          if (!releaseWrite) beginWrite(clientId);
           await eventStore.record({
             type: "chat_request",
             clientId,
