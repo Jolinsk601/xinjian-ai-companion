@@ -1,6 +1,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { shopClock, shopTimeLabel } = require("./story");
 const {
   injectActiveMemoriesIntoMessages,
   sanitizeMemoryForPrompt,
@@ -213,7 +214,7 @@ function selectEpisodicForContext({ events, query, now = Date.now(), limit = 5, 
 }
 
 // ---------- System Prompt 组装 ----------
-function buildBaseSystemPrompt({ charId, character, chapterId, chapter, chapterCompleted = false, storyState = null, seedData = loadSeedData() } = {}) {
+function buildBaseSystemPrompt({ charId, character, chapterId, chapter, chapterCompleted = false, storyState = null, seedData = loadSeedData(), now = Date.now() } = {}) {
   const seedCharacter = getSeedCharacter(seedData, charId);
   const resolvedCharacter = seedCharacter || normalizeCustomCharacter(character) || {
     name: "心笺角色",
@@ -259,7 +260,12 @@ function buildBaseSystemPrompt({ charId, character, chapterId, chapter, chapterC
       const second = storyState && storyState["lin-2"];
       const current = chapterId && storyState && storyState[chapterId];
       lines.push("【林晏的世界】同一间店白天是周禾照看的咖啡馆，夜里林晏做热食；外婆已经退休。不要假称用户失眠、点过单、饮过酒或参与了林晏的独立生活。");
-      if (!chapterId) lines.push("【日常消息】这是用户在店外发来的站内消息，不算一次来店；不要说他刚推门进来或和你一起去了市场。可回应近况，但不能推进章节事件。");
+      if (!chapterId) {
+        const { status, tonight, previousNight } = shopClock(now);
+        lines.push("【日常消息】这是用户在店外发来的站内消息，不算一次来店；不要说他刚推门进来或和你一起去了市场。可回应近况，但不能推进章节事件。");
+        lines.push(`【店铺当地时间】上海时间 ${shopTimeLabel(now)}，${status}${previousNight ? "（昨晚的夜食延续至00:30）" : ""}；${tonight}。`);
+        lines.push("问今天的近况时，只讲截至现在已发生的事。往事说清是昨晚还是更早；尚未到的时段只能说计划，不把今晚说成过去。没有新事件就聊当下或下次营业的打算，不把常规菜单、旧对话或章节场景编成今天的经历。");
+      }
       if (first && first.completed) {
         const umbrella = first.decisions.includes("borrow_umbrella") ? "用户确实借走了一把旧伞；不要催还" : first.decisions.includes("decline_umbrella") ? "用户拒绝了伞；不曾借伞" : "用户未借伞；不要提归还";
         lines.push(`【已确认的首次相遇】雨夜的第一次见面；${umbrella}。没有固定饮品记录。`);
@@ -269,8 +275,10 @@ function buildBaseSystemPrompt({ charId, character, chapterId, chapter, chapterC
         const name = { order_noodles: "鸡汤面", order_beef: "牛腩饭", order_mushroom: "蘑菇土豆饼" }[dish];
         lines.push(`【已确认的第二次见面】林晏讲了白天咖啡与夜食；${name ? `用户明确选择了${name}，但食材与实际食用仍需再确认` : "用户没有确认任何菜，不可声称已经吃过"}。`);
       }
-      const worldEvents = storyState && storyState.world && storyState.world.events || [];
-      if (worldEvents.length) lines.push(`【林晏独自经历】${worldEvents.map(event => event.text).join(" ")}这些不是与用户共同发生的事。`);
+      const worldEvents = (storyState?.world?.events || [])
+        .filter(event => event.occurredAt == null || event.occurredAt <= now)
+        .map(event => chapterId ? event.text : `${Number.isFinite(event.occurredAt) ? shopTimeLabel(event.occurredAt) : "日期不详"}：${event.text}`);
+      if (worldEvents.length) lines.push(`【林晏独自经历】${worldEvents.join(" ")}这些不是与用户共同发生的事。`);
       if (current) {
         lines.push(`【当前剧情节点】${current.completed ? "本章已完成" : current.stage === 0 ? "等待第一个关键选择" : "等待第二个关键选择"}。未由用户选择的动作和结局不能假称已发生。`);
         if (current.options.length) lines.push(`【下一步可选择】${current.options.map(option => option.label).join("／")}。先回应用户，再用事件自然引出其中一个选择；不得把用户的自由文字当作已选择。`);
@@ -410,7 +418,7 @@ function composeChatContext({
 
   const recentForQuery = historyMessages.slice(-4).map(message => message.content).join(" ");
   const query = `${recentForQuery} ${currentUser ? currentUser.content : ""}`.trim();
-  const basePrompt = buildBaseSystemPrompt({ charId, character, chapterId, chapter, chapterCompleted, storyState, seedData });
+  const basePrompt = buildBaseSystemPrompt({ charId, character, chapterId, chapter, chapterCompleted, storyState, seedData, now });
   const fixedSystemTokens = estimateTokens(basePrompt) + 4;
   const currentMessage = currentUser ? { role: "user", content: currentUser.content } : null;
   const currentTokens = currentMessage ? messageTokens(currentMessage) : 0;

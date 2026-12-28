@@ -877,8 +877,8 @@ function createAppServer(options = {}) {
           messages,
           memoryState,
           seedData,
-          now: Date.now(),
-          storyState: charId === "lin" ? { ...usageStore.getStory(clientId), world: usageStore.getWorld(clientId) } : null,
+          now: startedAt,
+          storyState: charId === "lin" ? { ...usageStore.getStory(clientId), world: usageStore.getWorld(clientId, startedAt) } : null,
           maxTokens: config.contextTokenBudget || 4000
         });
         const effectiveMessages = context.messages;

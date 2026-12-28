@@ -120,28 +120,45 @@ function chooseStory(state, chapterId, choiceId, now = Date.now()) {
   return { chapter, reply: REPLIES[choiceId] };
 }
 
+function shopLocalDate(timestamp) {
+  return new Date(timestamp + 8 * 3600000);
+}
+
+function shopTimeLabel(timestamp) {
+  return shopLocalDate(timestamp).toISOString().slice(0, 16).replace("T", " ");
+}
+
+function servesNightFood(weekday) {
+  return weekday !== 1 && weekday !== 2;
+}
+
 function nightOpeningAfter(timestamp) {
   if (!Number.isFinite(timestamp) || timestamp <= 0) return null;
-  const day = new Date(timestamp + 8 * 3600000);
+  const day = shopLocalDate(timestamp);
   const next = Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate() + 1, 8, 0, 0);
   for (let i = 0; i < 7; i += 1) {
     const candidate = next + i * 86400000;
-    const weekday = new Date(candidate + 8 * 3600000).getUTCDay();
-    if (weekday !== 1 && weekday !== 2) return candidate;
+    if (servesNightFood(shopLocalDate(candidate).getUTCDay())) return candidate;
   }
   return null;
 }
 
-function worldView(state = {}, now = Date.now()) {
-  const local = new Date(now + 8 * 3600000);
+function shopClock(now) {
+  const local = shopLocalDate(now);
   const weekday = local.getUTCDay();
   const hour = local.getUTCHours() + local.getUTCMinutes() / 60;
   const nightWeekday = hour < 0.5 ? (weekday + 6) % 7 : weekday;
-  const status = nightWeekday !== 1 && nightWeekday !== 2 && (hour >= 19 || hour < 0.5)
+  const status = servesNightFood(nightWeekday) && (hour >= 19 || hour < 0.5)
     ? "夜食营业中 · 林晏掌勺"
     : weekday !== 1 && hour >= 11 && hour < 17
       ? "白天咖啡营业中 · 周禾照看"
       : "店面休息或备餐中";
+  const tonight = servesNightFood(weekday) ? "今晚夜食时段为19:00至次日00:30" : "今晚夜食休息";
+  return { status, tonight, previousNight: hour < 0.5 && servesNightFood(nightWeekday) };
+}
+
+function worldView(state = {}, now = Date.now()) {
+  const { status } = shopClock(now);
   const first = normalizedChapter(state, "lin-1");
   if (!first.completedAt) return { status, events: [] };
   const marketAt = nightOpeningAfter(first.completedAt);
@@ -216,4 +233,4 @@ function enforceBoundary(userText, reply) {
   return "（停下手里的动作）好，不替你安排。想坐着、聊别的或先走，都由你。";
 }
 
-module.exports = { STORY_VERSION, STORY_OPTIONS, storyView, startStory, chooseStory, worldView, enforceBoundary, proposeStoryChoice };
+module.exports = { STORY_VERSION, STORY_OPTIONS, storyView, startStory, chooseStory, worldView, shopClock, shopTimeLabel, enforceBoundary, proposeStoryChoice };
