@@ -154,7 +154,16 @@ function shopClock(now) {
       ? "白天咖啡营业中 · 周禾照看"
       : "店面休息或备餐中";
   const tonight = servesNightFood(weekday) ? "今晚夜食时段为19:00至次日00:30" : "今晚夜食休息";
-  return { status, tonight, previousNight: hour < 0.5 && servesNightFood(nightWeekday) };
+  const tomorrow = servesNightFood((weekday + 1) % 7) ? "明晚夜食营业" : "明晚夜食休息";
+  let nextNight = null;
+  for (let offset = 0; offset <= 7; offset += 1) {
+    const opening = Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate() + offset, 11);
+    if (opening > now && servesNightFood(shopLocalDate(opening).getUTCDay())) {
+      nextNight = shopTimeLabel(opening);
+      break;
+    }
+  }
+  return { status, tonight, tomorrow, nextNight, previousNight: hour < 0.5 && servesNightFood(nightWeekday) };
 }
 
 function worldView(state = {}, now = Date.now()) {
